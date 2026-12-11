@@ -498,7 +498,7 @@ const ctrlHtml = tr => `
   </div>`;
 function trackByUri(uri) {
   if (view === 'discover' && disc) return disc.tracks.find(t => t.uri === uri) || null;
-  if (view === 'result' || view === 'cleanup') { const T = view === 'cleanup' && cl ? cl.T : shown || tourney; const e = T && T.done && ranking(T).find(x => x.t.uri === uri); if (e) return e.t; }
+  if (view === 'result' || view === 'cleanup' || view === 'addlib') { const T = view === 'cleanup' && cl ? cl.T : view === 'addlib' && ad ? ad.T : shown || tourney; const e = T && T.done && ranking(T).find(x => x.t.uri === uri); if (e) return e.t; }
   if (view === 'result' && shown) return null;
   if (!tourney) return null;
   const list = (tourney.done ? [] : curPair(tourney)).concat(tourney.champion || []);
@@ -1144,27 +1144,50 @@ async function saveDiscoverPlaylist() {
   } catch (e) { errToast(e); }
   view = 'discover'; render();
 }
+let ad = null;   // { T, sel: Set }  Auswahl „zu Lieblingssongs hinzufügen“
 function openAddSheet() {
   const T = shown || tourney; if (!T || !T.done) return;
-  const n = ranking(T).length;
-  sheet(`<h2 style="margin-top:0">❤️ Zu Lieblingssongs hinzufügen</h2>
-    <p class="small muted" style="margin-top:0">Die besten Songs aus diesem Entdecken-Battle in deine Spotify-Lieblingssongs übernehmen.</p>
-    ${[3, 8, 16, 32].filter(k => k <= n).map(k => `<button class="dev" data-act="addtop" data-k="${k}"><span class="ic">❤️</span><span style="flex:1"><b>Top ${k}</b></span>›</button>`).join('')}
-    <button class="btn ghost" data-act="closesheet">Abbrechen</button>`);
-}
-async function addTop(k) {
-  const T = shown || tourney; if (!T) return;
   const have = new Set(((library && library.tracks) || []).map(t => t.id));
-  const tracks = ranking(T).slice(0, k).map(e => e.t).filter(t => !have.has(t.id));
-  if (!tracks.length) return toast('Diese Songs sind schon in deinen Lieblingssongs.');
+  ad = { T, sel: new Set(ranking(T).slice(0, 8).map(e => e.t.id).filter(id => !have.has(id))) };
+  view = 'addlib'; render(); scrollTo(0, 0);
+}
+function adSelectTop(k) {
+  const have = new Set(((library && library.tracks) || []).map(t => t.id));
+  ad.sel = new Set(ranking(ad.T).slice(0, k).map(e => e.t.id).filter(id => !have.has(id)));
+  render();
+}
+function renderAdd() {
+  const all = ranking(ad.T), have = new Set(((library && library.tracks) || []).map(t => t.id));
+  const sel = all.filter(e => ad.sel.has(e.t.id) && !have.has(e.t.id));
+  const quick = [3, 8, 16, 32].filter(k => k <= all.length);
+  app.innerHTML = `
+    <div class="top"><button class="icon-btn" data-act="adback" aria-label="Zurück">←</button><div class="logo">❤️ Hinzufügen</div><span style="width:44px"></span></div>
+    <div class="panel small">Wähle die Songs aus diesem Entdecken-Battle, die in deine <b>Spotify-Lieblingssongs</b> sollen. Tippe auf einen Song, um ihn an- oder abzuwählen, ▶ spielt eine Vorschau.</div>
+    <div class="label">Schnellauswahl</div>
+    <div class="seg">${quick.map(k => `<button data-act="adtop" data-k="${k}">Top ${k}</button>`).join('')}<button data-act="adtop" data-k="0">Keine</button></div>
+    <div class="panel row" style="margin-top:12px"><div><b>${sel.length} Songs ausgewählt</b><div class="small muted">${sel.length ? 'Plätze ' + sel.slice(0, 6).map(e => e.place).join(', ') + (sel.length > 6 ? ' …' : '') : 'keiner'}</div></div></div>
+    <div class="panel" style="padding:6px 14px"><ul class="list">${all.map(e => {
+      const id = e.t.id, on = ad.sel.has(id), got = have.has(id);
+      return `<li data-act="adtoggle" data-id="${esc(id)}" style="cursor:pointer;${got ? 'opacity:.45' : ''}"><span style="font-size:22px;flex:none">${got ? '❤️' : on ? '☑️' : '⬜️'}</span><span class="rk">${e.place}.</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${got ? ' · schon in Lieblingssongs' : ''}</div></div>
+        <button class="rowplay" data-act="rowplay" data-uri="${esc(e.t.uri)}" aria-label="Vorschau abspielen">▶</button></li>`;
+    }).join('')}</ul></div>
+    <div style="position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));z-index:5"><button class="btn primary" data-act="addgo" ${sel.length ? '' : 'disabled'}>❤️ ${sel.length} Songs zu Lieblingssongs hinzufügen</button></div>`;
+  updatePlaying();
+}
+async function addSelected() {
+  const have = new Set(((library && library.tracks) || []).map(t => t.id));
+  const tracks = ranking(ad.T).map(e => e.t).filter(t => ad.sel.has(t.id) && !have.has(t.id));
+  if (!tracks.length) return toast('Keine neuen Songs ausgewählt.');
   if (needScope(canModify(), {})) return;
   if (!confirm(`${tracks.length} Songs zu deinen Spotify-Lieblingssongs hinzufügen?`)) return;
   try {
     await libraryChange('PUT', tracks);
     const now = new Date().toISOString();
     library.tracks.push(...tracks.map(t => Object.assign({}, t, { ad: now }))); LS.set('library', library);
+    tracks.forEach(t => ad.sel.delete(t.id));
     toast(`${tracks.length} Songs zu deinen Lieblingssongs hinzugefügt ❤️`);
   } catch (e) { errToast(e); }
+  render();
 }
 
 // ---------- UI-Helfer ----------
@@ -1208,6 +1231,7 @@ function render(msg) {
   }
   if (view === 'settings') return renderSettings();
   if (view === 'cleanup' && cl) return renderCleanup();
+  if (view === 'addlib' && ad) return renderAdd();
   if (view === 'discover' && disc) return renderDiscover();
   if (view === 'battle' && tourney && !tourney.done) return renderBattle();
   if (view === 'result' && (shown || (tourney && tourney.done))) return renderResult();
@@ -1429,7 +1453,10 @@ document.addEventListener('click', async e => {
     case 'discplaylist': return saveDiscoverPlaylist();
     case 'discredo': { const T = LS.get('results', []).find(r => r.startedAt === disc.src); if (!T) return toast('Das Ausgangs-Ergebnis ist nicht mehr gespeichert.'); shown = T; return discover(T); }
     case 'addsheet': return openAddSheet();
-    case 'addtop': closeSheet(); return addTop(+el.dataset.k);
+    case 'adtop': return adSelectTop(+el.dataset.k);
+    case 'adtoggle': { const id = el.dataset.id; if (((library && library.tracks) || []).some(t => t.id === id)) return; ad.sel.has(id) ? ad.sel.delete(id) : ad.sel.add(id); return render(); }
+    case 'addgo': return addSelected();
+    case 'adback': view = 'result'; return render();
     case 'cleanup': { const T = shown || tourney; if (T && T.done) { archiveResult(T); openCleanup(T); } return; }
     case 'clback': view = 'result'; return render();
     case 'clmode': cl.mode = el.dataset.v; clApply(); return render();

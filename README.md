@@ -93,7 +93,7 @@ Danach kannst du:
 - **⚔️ ein Battle mit den 128 Songs** spielen,
 - sie als **private Spotify-Playlist** speichern.
 
-Im Ergebnis des Entdecken-Battles übernimmst du mit **❤️ Top-Songs zu Lieblingssongs hinzufügen** die Gewinner direkt.
+Im Ergebnis des Entdecken-Battles übernimmst du mit **❤️ Top-Songs zu Lieblingssongs hinzufügen** die Gewinner direkt: In der Liste hakst du jeden Song einzeln an oder ab (▶ spielt eine Vorschau), die Schnellauswahl Top 3/8/16/32 setzt die Haken auf einmal. Songs, die schon in deinen Lieblingssongs sind, tragen ein ❤️.
 
 ## Häufige Probleme
 
