@@ -1031,19 +1031,25 @@ function openTaste(T) {
   if (!T || !T.done) return toast('Kein fertiges Ergebnis gefunden.');
   ts = { T, q: '', from: view }; view = 'taste'; render(); scrollTo(0, 0);
 }
+// Vorlage fürs Entdecken: bei einem Entdecken-Battle das Lieblingssongs-Ranking, aus dem es entstand
+function tasteBase(T) {
+  if (!T || T.kind !== 'discover') return T;
+  const res = LS.get('results', []);
+  return res.find(r => disc && r.startedAt === disc.src) || res.find(r => r.kind !== 'discover' && r.done) || null;
+}
 function tasteRows() {
   const r = ranking(ts.T), n = r.length, no = tasteNo(), q = ts.q.trim().toLowerCase();
   const list = q ? r.filter(e => (e.t.n + ' ' + e.t.a).toLowerCase().includes(q)) : r;
   if (!list.length) return '<li><div class="tx muted">Kein Song gefunden.</div></li>';
   return list.map(e => {
     const off = !!no[e.t.id], w = songWeight(e, n, {});
-    const inf = off ? 'ausgeschlossen' : `Einfluss ${w >= 0 ? '+' : '−'}${Math.abs(w).toFixed(2)}`;
+    const inf = off ? 'ausgeschlossen' : ts.T.kind === 'discover' ? 'neu entdeckt' : `Einfluss ${w >= 0 ? '+' : '−'}${Math.abs(w).toFixed(2)}`;
     return `<li data-act="tstoggle" data-id="${esc(e.t.id)}" class="${off ? 'tsoff' : ''}" style="cursor:pointer"><span style="font-size:22px;flex:none">${off ? '🚫' : '⬜️'}</span><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)} · ${inf}</div></div>
       <button class="rowplay" data-act="rowplay" data-uri="${esc(e.t.uri)}" aria-label="Vorschau abspielen">▶</button></li>`;
   }).join('');
 }
 function tasteSummary() {
-  const { sc, disp } = tasteProfile(ts.T), no = tasteNo();
+  const B = tasteBase(ts.T), { sc, disp } = B ? tasteProfile(B) : { sc: {}, disp: {} }, no = tasteNo();
   const top = Object.keys(sc).filter(k => sc[k] > 0).sort((a, b) => sc[b] - sc[a]).slice(0, 12).map(k => disp[k]);
   const cnt = Object.keys(no).length;
   return `<div><b>${cnt} Song${cnt === 1 ? '' : 's'} ausgeschlossen</b><div class="small muted">Stärkste Künstler fürs Entdecken: ${esc(top.join(', ') || '–')}</div></div>${cnt ? '<button class="chip" data-act="tsreset" style="margin-top:8px">↩ Alle wieder aufnehmen</button>' : ''}`;
@@ -1417,7 +1423,8 @@ function renderResult() {
     <button class="btn primary" data-act="refinesheet">🎯 Top-Songs genauer ranken</button>
     <button class="btn" data-act="share">📤 Ergebnis teilen</button>
     ${T.kind === 'discover'
-      ? `<button class="btn" data-act="addsheet">❤️ Top-Songs zu Lieblingssongs hinzufügen</button>`
+      ? `<button class="btn" data-act="addsheet">❤️ Top-Songs zu Lieblingssongs hinzufügen</button>
+    <button class="btn ghost" data-act="taste">🧭 Geschmacksprofil anpassen${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} ausgeschlossen)` : ''}</button>`
       : `<button class="btn" data-act="discover">🔍 128 neue Songs nach diesem Ranking finden</button>
     <button class="btn ghost" data-act="taste">🧭 Geschmacksprofil anpassen${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} ausgeschlossen)` : ''}</button>
     <button class="btn ghost" data-act="cleanup">🧹 Schwache Songs aus Lieblingssongs entfernen</button>`}
@@ -1513,7 +1520,7 @@ document.addEventListener('click', async e => {
     case 'tstoggle': { const no = tasteNo(), id = el.dataset.id; if (no[id]) delete no[id]; else { const e = ranking(ts.T).find(x => x.t.id === id); if (!e) return; no[id] = { id, n: e.t.n, a: e.t.a, as: artistsOf(e.t), uri: e.t.uri }; } LS.set('tasteNo', no); return tasteRefresh(); }
     case 'tsreset': if (confirm('Alle ausgeschlossenen Songs wieder ins Geschmacksprofil aufnehmen?')) { LS.del('tasteNo'); tasteRefresh(); } return;
     case 'tsback': view = ts.from === 'discover' && disc ? 'discover' : 'result'; if (view === 'result' && !(shown || tourney && tourney.done)) shown = ts.T; return render();
-    case 'tsgo': { const T = ts.T; shown = tourney && tourney.startedAt === T.startedAt ? null : T; return discover(T); }
+    case 'tsgo': { const T = tasteBase(ts.T); if (!T) return toast('Kein Lieblingssongs-Ranking als Vorlage gespeichert.'); shown = tourney && tourney.startedAt === T.startedAt ? null : T; return discover(T); }
     case 'adtoggle': { const id = el.dataset.id; if (((library && library.tracks) || []).some(t => t.id === id)) return; ad.sel.has(id) ? ad.sel.delete(id) : ad.sel.add(id); return render(); }
     case 'addgo': return addSelected();
     case 'adback': view = 'result'; return render();
