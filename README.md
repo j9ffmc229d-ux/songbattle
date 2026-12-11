@@ -52,6 +52,15 @@ Spotify verlangt für die Anmeldung eine HTTPS-Adresse.
 - **👑 Weiter** = Gewinner · ↶ = rückgängig.
 - Ein laufendes Battle wird gespeichert und kann später fortgesetzt werden.
 
+## 5. Top-Songs genauer ranken
+
+Nach jedem Battle tippst du im Ergebnis auf **🎯 Top-Songs genauer ranken**. Dann treten die besten Songs noch einmal gegeneinander an:
+
+- **Top 8 / 12 / 16 – Jeder gegen jeden:** Jedes Paar wird genau einmal verglichen (28 / 66 / 120 Duelle). Das ist die genaueste Methode. Gewertet wird nach Siegen, dann nach dem direkten Vergleich, dann nach der Stärke der geschlagenen Gegner, dann nach dem früheren Platz.
+- **Top 24 / 32 – Schweizer System:** 6 Runden (72 / 96 Duelle).
+
+Die Plätze dahinter werden aus dem vorherigen Battle übernommen. **Jedes fertige Battle bleibt unter „Gespeicherte Ergebnisse“ erhalten.** Es geht also nichts verloren, und du kannst jedes Ergebnis erneut verfeinern.
+
 ## Häufige Probleme
 
 | Meldung | Lösung |

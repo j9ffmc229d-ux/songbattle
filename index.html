@@ -156,6 +156,7 @@ let demo = LS.get('demo', false);
 let library = LS.get('library', null);          // {tracks:[...], loadedAt}
 let tourney = LS.get('tourney', null);
 let undoStack = [];
+let shown = null;                               // archiviertes Ergebnis, das gerade angezeigt wird
 let playing = null;                             // uri, die gerade läuft
 let devices = [];
 let view = 'home';
@@ -470,6 +471,7 @@ const ctrlHtml = tr => `
     </div>
   </div>`;
 function trackByUri(uri) {
+  if (view === 'result' && shown) return shown.champion && shown.champion.uri === uri ? shown.champion : null;
   if (!tourney) return null;
   const list = (tourney.done ? [] : curPair(tourney)).concat(tourney.champion || []);
   return list.find(t => t && t.uri === uri) || null;
@@ -517,8 +519,8 @@ function duelsFor(n) {
   const c = cutFor(n);
   return opts.rounds * Math.floor(n / 2) + (c >= 2 ? c - 1 : 0);
 }
-const totalDuels = t => t.format === 'swiss' ? t.total : t.size - 1;
-const playedOf = t => t.format === 'swiss' ? t.played : t.out.length;
+const totalDuels = t => t.format === 'ko' ? t.size - 1 : t.total;
+const playedOf = t => t.format === 'ko' ? t.out.length : t.played;
 
 // K.-o.-Runde aufbauen. Ist die Anzahl keine Zweierpotenz (z. B. 169), spielt zuerst eine
 // Qualifikation (169 → 128: 41 Duelle, 87 Songs ziehen per Freilos direkt weiter).
@@ -604,9 +606,10 @@ function startTourney() {
 function roundName(n, qual) { return qual ? 'Qualifikation' : ({ 2: 'Finale', 4: 'Halbfinale', 8: 'Viertelfinale', 16: 'Achtelfinale' }[n] || `Runde der ${n}`); }
 const curRoundName = t => roundName(t.roundTotal || t.entrants.length, t.qual);
 const inSwiss = t => t.format === 'swiss' && t.phase === 'swiss';
-const roundLabel = t => inSwiss(t) ? `Vorrunde ${t.round} von ${t.rounds}` : (t.format === 'swiss' ? 'Endrunde · ' : '') + curRoundName(t);
+const roundLabel = t => t.format === 'rr' ? `Verfeinerung · Runde ${t.pairs[Math.min(t.idx, t.pairs.length - 1)][2]} von ${t.rrRounds}`
+  : inSwiss(t) ? `${t.parent ? 'Verfeinerung · Runde' : 'Vorrunde'} ${t.round} von ${t.rounds}` : (t.format === 'swiss' ? 'Endrunde · ' : '') + curRoundName(t);
 function curPair(t) {
-  if (inSwiss(t)) { const [a, b] = t.pairs[t.idx]; return [t.players[a].t, t.players[b].t]; }
+  if (inSwiss(t) || t.format === 'rr') { const [a, b] = t.pairs[t.idx]; return [t.players[a].t, t.players[b].t]; }
   return [t.entrants[t.idx * 2], t.entrants[t.idx * 2 + 1]];
 }
 function pick(side) {
@@ -617,8 +620,13 @@ function pick(side) {
   document.querySelectorAll('.card').forEach((c, i) => c.classList.add(i === side ? 'win' : 'lose'));
   document.querySelectorAll('.win-btn').forEach(b => b.disabled = true);
   undoStack.push(JSON.stringify(t));
-  if (t.format === 'swiss') t.played++;
-  if (inSwiss(t)) {
+  if (t.format !== 'ko') t.played++;
+  if (t.format === 'rr') {
+    const W = t.players[w.id], L = t.players[l.id];
+    W.w++; L.l++; W.beat.push(l.id);
+    t.idx++;
+    if (t.idx >= t.pairs.length) { t.done = true; t.champion = t.players[rrStandings(t)[0]].t; saveChampion(); }
+  } else if (inSwiss(t)) {
     const W = t.players[w.id], L = t.players[l.id];
     W.pts++; W.w++; L.l++; W.opp.push(l.id); L.opp.push(w.id);
     t.idx++;
@@ -656,10 +664,90 @@ function saveChampion() {
   const h = LS.get('hall', []);
   h.unshift({ t: tourney.champion, size: tourney.size, label: tourney.label, at: Date.now() });
   LS.set('hall', h.slice(0, 30));
+  archiveResult(tourney);
+}
+// ---------- Ergebnis-Archiv: jedes fertige Battle bleibt komplett erhalten ----------
+function archiveResult(t) {
+  if (!t || !t.done) return;
+  let list = LS.get('results', []).filter(r => r.startedAt !== t.startedAt);
+  list.unshift(t);
+  list = list.slice(0, 12);
+  while (list.length) {
+    try { localStorage.setItem('sb_results', JSON.stringify(list)); return; }
+    catch { list.pop(); }                          // Speicher voll: ältestes Ergebnis weglassen
+  }
+}
+if (tourney && tourney.done && !LS.get('results', []).some(r => r.startedAt === tourney.startedAt)) archiveResult(tourney);
+
+// ---------- Verfeinerung: die Besten eines Ergebnisses noch einmal genauer ranken ----------
+// Jeder gegen jeden (Rundenturnier): jedes Paar wird genau einmal verglichen – die genaueste Methode.
+function rrSchedule(ids) {
+  const a = shuffle(ids); if (a.length % 2) a.push(null);
+  const n = a.length, out = [];
+  for (let r = 1; r < n; r++) {
+    const round = [];
+    for (let i = 0; i < n / 2; i++) { const x = a[i], y = a[n - 1 - i]; if (x && y) round.push(Math.random() < .5 ? [x, y, r] : [y, x, r]); }
+    out.push(...shuffle(round));
+    a.splice(1, 0, a.pop());                       // Kreis-Methode: alle außer dem ersten rotieren
+  }
+  return out;
+}
+// Wertung: Siege → direkter Vergleich (bei 2 Gleichen) → Sonneborn-Berger (Siege der geschlagenen Gegner) → früherer Platz
+function rrStandings(t) {
+  const P = t.players, ids = Object.keys(P);
+  const sb = id => P[id].beat.reduce((s, o) => s + P[o].w, 0);
+  ids.sort((a, b) => P[b].w - P[a].w || sb(b) - sb(a) || P[a].prev - P[b].prev);
+  for (let i = 0; i < ids.length - 1; i++) {      // genau zwei gleich viele Siege: direkter Vergleich entscheidet
+    const a = ids[i], b = ids[i + 1];
+    const same = x => P[x].w === P[a].w;
+    if (same(b) && !(i > 0 && same(ids[i - 1])) && !(i + 2 < ids.length && same(ids[i + 2])) && P[b].beat.includes(a)) { ids[i] = b; ids[i + 1] = a; }
+  }
+  return ids;
+}
+const refineOptions = n => [[8, 'rr'], [12, 'rr'], [16, 'rr'], [24, 'swiss'], [32, 'swiss']].filter(([k]) => k <= n)
+  .map(([k, f]) => ({ k, f, duels: f === 'rr' ? k * (k - 1) / 2 : 6 * (k / 2) }));
+function openRefineSheet() {
+  const src = shown || tourney; if (!src || !src.done) return;
+  const n = ranking(src).length;
+  sheet(`<h2 style="margin-top:0">🎯 Genauer ranken</h2>
+    <p class="small muted" style="margin-top:0">Die besten Songs dieses Ergebnisses treten noch einmal gegeneinander an. Das bisherige Ergebnis bleibt gespeichert; die Plätze dahinter werden übernommen.</p>
+    ${refineOptions(n).map(o => `<button class="dev" data-act="refine" data-k="${o.k}" data-f="${o.f}"><span class="ic">${o.f === 'rr' ? '🔁' : '📊'}</span><span style="flex:1"><b>Top ${o.k}</b> · ${o.duels} Duelle<br><span class="small muted">${o.f === 'rr' ? 'Jeder gegen jeden – jedes Paar genau einmal' : 'Schweizer System, 6 Runden'}</span></span>›</button>`).join('')}
+    <button class="btn ghost" data-act="closesheet">Abbrechen</button>`);
+}
+function startRefine(k, f) {
+  const src = shown || tourney; if (!src || !src.done) return;
+  if (tourney && !tourney.done && tourney !== src && !confirm('Das laufende Battle wird dabei ersetzt. Fortfahren?')) return;
+  archiveResult(src);
+  const r = ranking(src), top = r.slice(0, k);
+  const players = {};
+  top.forEach((e, i) => players[e.t.id] = f === 'rr'
+    ? { t: e.t, w: 0, l: 0, beat: [], prev: i + 1 }
+    : { t: e.t, pts: 0, w: 0, l: 0, opp: [], bye: 0, rnd: i + 1, prev: i + 1 });
+  const parent = { startedAt: src.startedAt, k, label: src.label, rest: r.slice(k).map(e => ({ t: e.t, place: Math.max(e.place, k + 1), info: e.info })) };
+  const base = { size: src.size, idx: 0, winners: [], out: [], done: false, champion: null, label: src.label, startedAt: Date.now(), players, parent, played: 0 };
+  if (f === 'rr') {
+    const pairs = rrSchedule(Object.keys(players));
+    tourney = Object.assign(base, { format: 'rr', pairs, total: pairs.length, rrRounds: k % 2 ? k : k - 1 });
+  } else {
+    tourney = Object.assign(base, { format: 'swiss', phase: 'swiss', round: 1, rounds: 6, cut: 0, total: 6 * Math.floor(k / 2) });
+    swissPair(tourney);
+  }
+  shown = null; undoStack = []; stopPlayback();
+  LS.set('tourney', tourney);
+  view = 'battle'; render();
+  if (opts.autoplay) play(curPair(tourney)[0]);
 }
 const rec = p => `${p.w}–${p.l}${p.bye ? ' (Freilos)' : ''}`;
-function ranking() {
-  const t = tourney;
+function ranking(t = shown || tourney) {
+  const res = rankCore(t);
+  if (t.parent) res.push(...t.parent.rest);
+  return res;
+}
+function rankCore(t) {
+  if (t.format === 'rr') {
+    const P = t.players;
+    return rrStandings(t).map((id, i) => ({ t: P[id].t, place: i + 1, info: `Jeder gegen jeden ${P[id].w}–${P[id].l} · vorher ${P[id].prev}.` }));
+  }
   if (t.format !== 'swiss') {
     const outs = t.out.map(o => ({ t: o.t, place: o.place || o.r / 2 + 1, info: 'raus: ' + (o.rn || roundName(o.r)) }))
       .sort((x, y) => x.place - y.place);
@@ -683,15 +771,15 @@ function ranking() {
     if (!prev || x.pts !== prev.pts || x.bh !== prev.bh) place = rank;
     prev = x;
     const p = t.players[x.id];
-    res.push({ t: p.t, place, info: `Vorrunde ${rec(p)} · Buchholz ${x.bh}` });
+    res.push({ t: p.t, place, info: `${t.parent ? 'Verfeinerung' : 'Vorrunde'} ${rec(p)} · Buchholz ${x.bh}${p.prev ? ` · vorher ${p.prev}.` : ''}` });
   });
   return res;
 }
 const placeLabel = e => ({ 1: '🥇', 2: '🥈', 3: '🥉' }[e.place] || `${e.place}.`);
 async function share() {
-  const r = ranking();
-  const text = `🏆 Mein Songbattle (${tourney.size} Songs, ${tourney.label})\n` + r.slice(0, 4).map((e, i) => `${['🥇', '🥈', '🥉', '4.'][i]} ${e.t.n} – ${e.t.a}`).join('\n')
-    + (tourney.champion.id.startsWith('demo') ? '' : `\nhttps://open.spotify.com/track/${tourney.champion.id}`);
+  const T = shown || tourney, r = ranking(T), m = Math.min(T.parent ? 10 : 4, r.length);
+  const text = `🏆 Mein Songbattle (${T.size} Songs, ${T.label}${T.parent ? ` · Top ${T.parent.k} verfeinert` : ''})\n` + r.slice(0, m).map((e, i) => `${['🥇', '🥈', '🥉'][i] || (i + 1) + '.'} ${e.t.n} – ${e.t.a}`).join('\n')
+    + (T.champion.id.startsWith('demo') ? '' : `\nhttps://open.spotify.com/track/${T.champion.id}`);
   try {
     if (navigator.share) await navigator.share({ title: 'Songbattle', text });
     else { await navigator.clipboard.writeText(text); toast('Ergebnis kopiert'); }
@@ -731,7 +819,7 @@ function render(msg) {
   }
   if (view === 'settings') return renderSettings();
   if (view === 'battle' && tourney && !tourney.done) return renderBattle();
-  if (view === 'result' && tourney && tourney.done) return renderResult();
+  if (view === 'result' && (shown || (tourney && tourney.done))) return renderResult();
   if (!loggedIn() && !demo) return renderWelcome();
   return renderHome();
 }
@@ -752,7 +840,7 @@ function renderWelcome() {
 function renderHome() {
   const n = library ? library.tracks.length : 0;
   const p = pool().length;
-  const hall = LS.get('hall', []);
+  const hall = LS.get('hall', []), results = LS.get('results', []);
   const running = tourney && !tourney.done;
   const ys = years();
   app.innerHTML = `
@@ -795,6 +883,8 @@ function renderHome() {
       <label class="switch"><input type="checkbox" data-act="autoplay" ${opts.autoplay ? 'checked' : ''}><span></span></label></div>
     <div style="margin-top:16px"><button class="btn primary" data-act="start">⚔️ Battle starten (${sizeOf(p)} Songs · ${duelsFor(sizeOf(p))} Duelle)</button></div>
     ` : `<button class="btn primary" data-act="reload">❤️ Lieblingssongs laden</button>`}
+    ${results.length ? `<h2>Gespeicherte Ergebnisse</h2><div class="panel" style="padding:6px 14px"><ul class="list">${results.map((x, i) => `
+      <li data-act="showresult" data-i="${i}" style="cursor:pointer">${cover(x.champion)}<div class="tx"><div><b>${esc(x.champion.n)}</b></div><div class="s">${esc(x.label)} · ${x.parent ? 'Top ' + x.parent.k + ' verfeinert' : x.size + ' Songs'} · ${fmtDate(x.startedAt)}</div></div><span class="muted">›</span></li>`).join('')}</ul></div>` : ''}
     ${hall.length ? `<h2>Hall of Fame</h2><div class="panel" style="padding:6px 14px"><ul class="list">${hall.slice(0, 10).map(h => `
       <li>${cover(h.t)}<div class="tx"><div><b>${esc(h.t.n)}</b></div><div class="s">${esc(h.t.a)} · ${h.size} Songs · ${fmtDate(h.at)}</div></div></li>`).join('')}</ul></div>` : ''}
   `;
@@ -808,10 +898,10 @@ function refreshChipSoon() {
 
 function renderBattle() {
   const t = tourney, sw = inSwiss(t);
-  const total = sw ? t.pairs.length : t.entrants.length / 2;
+  const rr = t.format === 'rr', total = rr ? t.total : sw ? t.pairs.length : t.entrants.length / 2;
   const [a, b] = curPair(t);
   const pct = Math.round(playedOf(t) / totalDuels(t) * 100);
-  const recLine = tr => { if (!sw) return ''; const p = t.players[tr.id]; return `<div class="rec">⭐ ${p.pts} ${p.pts === 1 ? 'Punkt' : 'Punkte'} · ${p.w}–${p.l}</div>`; };
+  const recLine = tr => { if (rr) { const p = t.players[tr.id]; return `<div class="rec">${p.w}–${p.l} · vorher Platz ${p.prev}</div>`; } if (!sw) return ''; const p = t.players[tr.id]; return `<div class="rec">⭐ ${p.pts} ${p.pts === 1 ? 'Punkt' : 'Punkte'} · ${p.w}–${p.l}</div>`; };
   const sub = sw ? (t.byeId ? ' · 1 Freilos' : '') : (t.byes && t.byes.length ? ` · ${t.byes.length} Songs mit Freilos` : '');
   const card = (tr, side) => `
     <div class="card" data-uri="${esc(tr.uri)}">
@@ -826,7 +916,7 @@ function renderBattle() {
   app.innerHTML = `
     <div class="top">
       <button class="icon-btn" data-act="home" aria-label="Menü">☰</button>
-      <div class="round"><b>${roundLabel(t)}</b><span>Duell ${t.idx + 1} von ${total}${sub}</span></div>
+      <div class="round"><b>${roundLabel(t)}</b><span>Duell ${(rr ? t.played : t.idx) + 1} von ${total}${rr ? '' : sub}</span></div>
       <button class="icon-btn" data-act="undo" aria-label="Rückgängig" ${undoStack.length ? '' : 'disabled'}>↶</button>
     </div>
     <div class="progress"><i style="width:${pct}%"></i></div>
@@ -838,9 +928,11 @@ function renderBattle() {
 }
 
 function renderResult() {
-  const r = ranking(), c = tourney.champion;
+  const T = shown || tourney, r = ranking(T), c = T.champion;
+  const fmtInfo = T.format === 'rr' ? ` · Top ${T.parent.k} jeder gegen jeden` : T.parent ? ` · Top ${T.parent.k} Schweizer System` : T.format === 'swiss' ? ` · ${T.rounds} Vorrunden${T.cut ? ' + Top ' + T.cut : ''}` : '';
   app.innerHTML = `
-    <div class="top"><button class="icon-btn" data-act="home" aria-label="Menü">☰</button><div class="logo">Ergebnis</div><button class="icon-btn" data-act="undo" aria-label="Rückgängig" ${undoStack.length ? '' : 'disabled'}>↶</button></div>
+    <div class="top"><button class="icon-btn" data-act="home" aria-label="Menü">☰</button><div class="logo">Ergebnis</div><button class="icon-btn" data-act="undo" aria-label="Rückgängig" ${undoStack.length && !shown ? '' : 'disabled'}>↶</button></div>
+    ${T.parent ? `<div class="panel small" style="text-align:center">🎯 Verfeinert: Top ${T.parent.k} neu gerankt · Plätze ab ${T.parent.k + 1} aus dem vorherigen Battle</div>` : ''}
     <div class="champ">
       <div class="crown">👑</div>
       ${cover(c)}
@@ -848,12 +940,13 @@ function renderResult() {
       <div class="muted">${esc(c.a)}</div>
     </div>
     <div class="card" data-uri="${esc(c.uri)}" style="margin-top:12px">${ctrlHtml(c)}<div class="embed-host"></div></div>
+    <button class="btn primary" data-act="refinesheet">🎯 Top-Songs genauer ranken</button>
     <button class="btn" data-act="share">📤 Ergebnis teilen</button>
-    <h2>Rangliste · ${tourney.size} Songs${tourney.format === 'swiss' ? ` · ${tourney.rounds} Vorrunden${tourney.cut ? ' + Top ' + tourney.cut : ''}` : ''}</h2>
-    <div class="panel" style="padding:6px 14px"><ul class="list">${r.map(e => `
-      <li><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.info ? '<br>' + esc(e.info) : ''}</div></div>
+    <h2>Rangliste · ${r.length} Songs${fmtInfo}</h2>
+    <div class="panel" style="padding:6px 14px"><ul class="list">${r.map((e, i) => `
+      <li${T.parent && e.place === T.parent.k + 1 && r[i - 1] && r[i - 1].place <= T.parent.k ? ' style="border-top:2px dashed var(--gold)"' : ''}><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.info ? '<br>' + esc(e.info) : ''}</div></div>
       ${e.t.id.startsWith('demo') ? '' : `<a href="https://open.spotify.com/track/${esc(e.t.id)}" target="_blank" rel="noopener" aria-label="In Spotify öffnen">↗</a>`}</li>`).join('')}</ul></div>
-    <button class="btn primary" data-act="new" style="margin-top:8px">⚔️ Neues Battle</button>`;
+    <button class="btn" data-act="home" style="margin-top:8px">⚔️ Zum Start / neues Battle</button>`;
   updatePlaying(); updateProgress();
 }
 
@@ -890,7 +983,7 @@ document.addEventListener('click', async e => {
   switch (act) {
     case 'login': return login();
     case 'settings': view = 'settings'; return render();
-    case 'home': view = 'home'; return render();
+    case 'home': shown = null; view = 'home'; return render();
     case 'demo': return startDemo();
     case 'exitdemo': demo = false; LS.set('demo', false); library = null; LS.del('library'); devices = []; view = 'home'; return render();
     case 'reload': return refreshLibrary();
@@ -900,7 +993,7 @@ document.addEventListener('click', async e => {
       if (k === 'player') stopPlayback();
       saveOpts(); return render();
     }
-    case 'start': case 'new': return startTourney();
+    case 'start': case 'new': shown = null; return startTourney();
     case 'resume': undoStack = []; view = 'battle'; return render();
     case 'discard': if (confirm('Laufendes Battle verwerfen?')) { tourney = null; LS.del('tourney'); render(); } return;
     case 'pick': return pick(+el.dataset.side);
@@ -908,6 +1001,9 @@ document.addEventListener('click', async e => {
     case 'play': return play(trackByUri(el.dataset.uri));
     case 'seekrel': { const t = trackByUri(el.dataset.uri); if (!t) return; const base = pb && pb.uri === t.uri ? pbPos() : (opts.player === 'embed' ? 0 : startPos(t.d)); return seekTo(t, base + (+el.dataset.d)); }
     case 'share': return share();
+    case 'refinesheet': return openRefineSheet();
+    case 'refine': closeSheet(); return startRefine(+el.dataset.k, el.dataset.f);
+    case 'showresult': { const x = LS.get('results', [])[+el.dataset.i]; if (!x) return; shown = x; stopPlayback(); view = 'result'; return render(); }
     case 'devices': return openDeviceSheet();
     case 'devrefresh': return renderDeviceList();
     case 'closesheet': return closeSheet();
