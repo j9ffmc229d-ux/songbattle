@@ -174,7 +174,7 @@ const opts = Object.assign({ size: 'all', mode: 'random', year: 'all', start: 30
 const saveOpts = () => LS.set('opts', opts);
 
 // ---------- Auth (PKCE, ohne Server) ----------
-async function login() {
+async function login(force) {
   const cid = LS.get('clientId', '');
   if (!cid) { view = 'settings'; return render(); }
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(64)));
@@ -182,6 +182,7 @@ async function login() {
   const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
   LS.set('pkce_verifier', verifier); LS.set('pkce_state', state);
   const p = new URLSearchParams({ client_id: cid, response_type: 'code', redirect_uri: REDIRECT, scope: SCOPES, code_challenge_method: 'S256', code_challenge: challenge, state });
+  if (force) p.set('show_dialog', 'true');   // Spotify zeigt die Erlaubnisse erneut an
   location.href = AUTH_URL + '?' + p;
 }
 async function tokenRequest(params) {
@@ -229,7 +230,11 @@ async function api(path, { method = 'GET', body } = {}, retry = true) {
   if (r.status === 429 && retry) { await sleep((+r.headers.get('Retry-After') || 2) * 1000); return api(path, { method, body }, false); }
   const txt = await r.text();
   let j = null; try { j = txt ? JSON.parse(txt) : null; } catch { }
-  if (!r.ok) { const e = new Error((j && j.error && j.error.message) || ('HTTP ' + r.status)); e.status = r.status; e.reason = j && j.error && j.error.reason; throw e; }
+  if (!r.ok) {
+    const e = new Error((j && j.error && j.error.message) || ('HTTP ' + r.status)); e.status = r.status; e.reason = j && j.error && j.error.reason; e.where = method + ' ' + path.split('?')[0];
+    LS.set('lastErr', { at: Date.now(), where: e.where, status: r.status, msg: e.message });
+    throw e;
+  }
   return j;
 }
 
@@ -965,7 +970,7 @@ async function libraryChange(method, tracks) {
 function needScope(ok = canModify(), after = cl ? { cleanup: cl.T.startedAt } : {}) {
   if (ok) return false;
   if (confirm('Dafür braucht Songbattle einmalig eine zusätzliche Erlaubnis von Spotify (Lieblingssongs ändern, Playlist anlegen). Jetzt bei Spotify neu anmelden? Deine Ergebnisse bleiben erhalten.')) {
-    LS.set('afterLogin', after); if (cl) archiveResult(cl.T); login();
+    LS.set('afterLogin', after); if (cl) archiveResult(cl.T); login(true);
   }
   return true;
 }
@@ -1031,11 +1036,12 @@ async function searchArtistTracks(name) {
   const q = encodeURIComponent(`artist:"${name}"`), out = [];
   for (const off of [0, 10]) {
     let j;
-    try { j = await api(`/search?q=${q}&type=track&limit=10&offset=${off}&market=from_token`); }
+    // ohne market=from_token: das verlangt eine weitere Erlaubnis (user-read-private) → „Insufficient client scope“
+    try { j = await api(`/search?q=${q}&type=track&limit=10&offset=${off}`); }
     catch (e) {
       if (e.auth) throw e;
       searchErr = e;
-      if (off === 0) { try { j = await api(`/search?q=${q}&type=track&limit=5&market=from_token`); } catch { return out; } }
+      if (off === 0) { try { j = await api(`/search?q=${q}&type=track&limit=5`); } catch { return out; } }
       else return out;
     }
     const items = (j && j.tracks && j.tracks.items) || [];
@@ -1171,7 +1177,15 @@ function toast(msg) {
 function errToast(e) {
   if (e && e.auth) { toast('Sitzung abgelaufen – bitte neu anmelden.'); LS.del('token'); view = 'home'; render(); return; }
   if (e && e.status === 403 && /user may not be registered|not registered/i.test(e.message)) return toast('Dein Spotify-Konto ist in der Developer-App nicht als Nutzer eingetragen (User Management).');
-  toast('Fehler: ' + (e && e.message || e));
+  if (e && e.status === 403 && /scope/i.test(e.message)) {
+    LS.set('token', Object.assign(LS.get('token', {}) || {}, { scope: '' }));
+    sheet(`<h2 style="margin-top:0">Erlaubnis fehlt</h2>
+      <p class="small">Spotify hat diese Aktion abgelehnt, weil Songbattle eine Erlaubnis fehlt.<br><span class="muted">${esc(e.where || '')}: ${esc(e.message)}</span></p>
+      <p class="small muted">Melde dich einmal neu an und bestätige bei Spotify alle Punkte. Deine Ergebnisse bleiben erhalten.</p>
+      <button class="btn primary" data-act="relogin">Neu anmelden</button><button class="btn ghost" data-act="closesheet">Später</button>`);
+    return;
+  }
+  toast('Fehler: ' + (e && e.message || e) + (e && e.where ? ` (${e.where})` : ''));
 }
 function sheet(html) {
   closeSheet();
@@ -1365,7 +1379,9 @@ function renderSettings() {
       <div style="margin-top:12px"><button class="btn primary" data-act="savecid">Speichern & anmelden</button></div>
       <p class="muted" style="margin-bottom:0">Für ganze Songs über die Spotify-App ist <b>Spotify Premium</b> nötig. Es wird kein Passwort und keine Daten an Dritte übertragen – alles bleibt in diesem Browser.</p>
     </div>
-    ${loggedIn() ? `<button class="btn" data-act="logout">Abmelden</button>` : ''}
+    ${loggedIn() ? `<div class="panel small muted">Erlaubnisse: ${esc(((LS.get('token', {}) || {}).scope || 'unbekannt').split(' ').join(', '))}${LS.get('lastErr', null) ? `<br>Letzter Fehler: ${esc(LS.get('lastErr').where)} → ${esc(LS.get('lastErr').status + ' ' + LS.get('lastErr').msg)} (${fmtDate(LS.get('lastErr').at)})` : ''}</div>
+    <button class="btn" data-act="relogin">Neu anmelden (alle Erlaubnisse)</button>
+    <button class="btn" data-act="logout">Abmelden</button>` : ''}
     <button class="btn ghost" data-act="demo">Demo-Modus starten</button>
     <button class="btn ghost" data-act="reset" style="color:var(--bad)">Alle Daten in diesem Browser löschen</button>
     <h2>Auf den Home-Bildschirm</h2>
@@ -1380,6 +1396,7 @@ document.addEventListener('click', async e => {
   if (el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type === 'checkbox')) return;
   switch (act) {
     case 'login': return login();
+    case 'relogin': return login(true);
     case 'settings': view = 'settings'; return render();
     case 'home': shown = null; view = 'home'; return render();
     case 'demo': return startDemo();
