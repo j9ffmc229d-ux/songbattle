@@ -31,6 +31,12 @@ Spotify verlangt für die Anmeldung eine HTTPS-Adresse.
 
 ## 4. Spielen
 
+- **Modus „📊 Schweizer System“ (Standard):** Vorrunde mit Punkten – jede Runde treffen Songs mit gleicher Bilanz
+  aufeinander (Sieger gegen Sieger), keine Wiederholungen, niemand fliegt nach einer Niederlage raus. Bei ungerader
+  Anzahl bekommt pro Runde ein Song ein Freilos (= 1 Punkt). Gleichstand entscheidet die Buchholz-Wertung (Punkte der Gegner).
+  Danach spielen die Besten (Top 8/16/32) eine gesetzte K.-o.-Endrunde. Bei 169 Songs, 3 Vorrunden + Top 32: **283 Duelle**.
+  Mehr Vorrunden = genauere Rangliste (4 Runden: 367 Duelle).
+- **Modus „⚔️ K.-o.“:** schnell (168 Duelle bei 169 Songs), aber nur der Sieger ist sicher.
 - **Teilnehmer: „Alle“** nimmt alle Lieblingssongs. Ist die Zahl keine Zweierpotenz (z. B. 169), gibt es zuerst eine
   **Qualifikation**: 82 Songs spielen 41 Duelle, 87 ziehen per Freilos weiter. Ab dann geht es mit 128 Songs normal
   im K.-o.-System weiter (168 Duelle insgesamt).

@@ -84,6 +84,7 @@ select,input[type=text]{width:100%;padding:13px 12px;border-radius:12px;backgrou
 .list .rk{width:28px;text-align:center;font-weight:800;color:var(--muted);flex:none}
 .list .tx{min-width:0;flex:1}
 .list .tx div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rec{font-size:13px;color:var(--gold);margin-top:6px;font-weight:600}
 .list .tx .s{font-size:13px;color:var(--muted)}
 .list a{text-decoration:none;font-size:18px;padding:6px}
 .champ{text-align:center;padding:10px 0 4px}
@@ -147,7 +148,7 @@ let undoStack = [];
 let playing = null;                             // uri, die gerade läuft
 let devices = [];
 let view = 'home';
-const opts = Object.assign({ size: 'all', mode: 'random', year: 'all', start: 30000, autoplay: false, player: 'app' }, LS.get('opts', {}));
+const opts = Object.assign({ size: 'all', mode: 'random', year: 'all', start: 30000, autoplay: false, player: 'app', format: 'swiss', rounds: 3, cut: 32 }, LS.get('opts', {}));
 const saveOpts = () => LS.set('opts', opts);
 
 // ---------- Auth (PKCE, ohne Server) ----------
@@ -404,16 +405,77 @@ function years() {
 }
 const sizes = [8, 16, 32, 64, 128, 'all'];
 const sizeOf = n => opts.size === 'all' ? n : Math.min(opts.size, n);
-// Runde aufbauen: Ist die Anzahl keine Zweierpotenz (z. B. 169), spielt zuerst eine
+const pow2floor = n => { let P = 1; while (P * 2 <= n) P *= 2; return P; };
+const cutFor = n => opts.cut ? Math.min(opts.cut, pow2floor(n)) : 0;
+function duelsFor(n) {
+  if (n < 2) return 0;
+  if (opts.format !== 'swiss') return n - 1;
+  const c = cutFor(n);
+  return opts.rounds * Math.floor(n / 2) + (c >= 2 ? c - 1 : 0);
+}
+const totalDuels = t => t.format === 'swiss' ? t.total : t.size - 1;
+const playedOf = t => t.format === 'swiss' ? t.played : t.out.length;
+
+// K.-o.-Runde aufbauen. Ist die Anzahl keine Zweierpotenz (z. B. 169), spielt zuerst eine
 // Qualifikation (169 → 128: 41 Duelle, 87 Songs ziehen per Freilos direkt weiter).
-function setupRound(players) {
-  const n = players.length;
-  let P = 1; while (P * 2 <= n) P *= 2;
-  const sh = shuffle(players);
+// keepOrder: gesetzte Endrunde – Reihenfolge = Turnierbaum, nicht mischen.
+function setupRound(players, keepOrder) {
+  const n = players.length, P = pow2floor(n);
+  const sh = keepOrder ? players.slice() : shuffle(players);
   if (P === n) return { entrants: sh, byes: [], roundTotal: n, qual: false };
   const k = n - P;
   return { entrants: sh.slice(0, 2 * k), byes: sh.slice(2 * k), roundTotal: n, qual: true };
 }
+
+// ---------- Schweizer System ----------
+// Jede Runde spielen Songs mit gleicher bzw. ähnlicher Punktzahl gegeneinander, ohne Wiederholung.
+// Sieg = 1 Punkt. Bei ungerader Anzahl bekommt ein Song pro Runde ein Freilos (= 1 Punkt).
+// Gleichstand wird über die Buchholz-Wertung (Summe der Punkte aller Gegner) aufgelöst.
+function swissPair(t) {
+  const P = t.players;
+  const order = shuffle(Object.keys(P)).sort((a, b) => P[b].pts - P[a].pts);
+  t.byeId = null;
+  if (order.length % 2) {
+    let bi = -1;
+    for (let i = order.length - 1; i >= 0; i--) if (!P[order[i]].bye) { bi = i; break; }
+    if (bi < 0) bi = order.length - 1;
+    t.byeId = order.splice(bi, 1)[0];
+    const p = P[t.byeId]; p.bye++; p.pts++; p.w++;
+  }
+  const used = new Set(), pairs = [];
+  for (let i = 0; i < order.length; i++) {
+    const a = order[i]; if (used.has(a)) continue;
+    let j = i + 1;
+    while (j < order.length && (used.has(order[j]) || P[a].opp.includes(order[j]))) j++;
+    if (j >= order.length) { j = i + 1; while (used.has(order[j])) j++; }   // Notfall: Wiederholung erlauben
+    used.add(a); used.add(order[j]);
+    pairs.push(Math.random() < .5 ? [a, order[j]] : [order[j], a]);
+  }
+  t.pairs = shuffle(pairs); t.idx = 0;
+}
+const buchholz = (t, id) => t.players[id].opp.reduce((s, o) => s + t.players[o].pts, 0);
+function swissStandings(t) {
+  return Object.keys(t.players).map(id => ({ id, pts: t.players[id].pts, bh: buchholz(t, id), r: t.players[id].rnd }))
+    .sort((a, b) => b.pts - a.pts || b.bh - a.bh || a.r - b.r);
+}
+// Setzliste für den Turnierbaum: 1–32, 16–17, 8–25 … (die Besten treffen sich erst spät)
+function bracketOrder(n) {
+  let s = [1];
+  while (s.length < n) { const m = s.length * 2 + 1; s = s.flatMap(x => [x, m - x]); }
+  return s;
+}
+function startSwissKO(t) {
+  const st = swissStandings(t);
+  t.phase = 'ko';
+  t.seeds = st.map(x => x.id);
+  if (!t.cut) {                                  // keine Endrunde: Vorrunde entscheidet
+    t.done = true; t.champion = t.players[st[0].id].t; return;
+  }
+  const top = st.slice(0, t.cut).map(x => t.players[x.id].t);
+  const seeded = bracketOrder(t.cut).map(seed => top[seed - 1]);
+  Object.assign(t, { winners: [], idx: 0, out: [], seeded: true }, setupRound(seeded, true));
+}
+
 function startTourney() {
   const p = pool();
   if (p.length < 2) return toast('Zu wenige Songs für ein Battle.');
@@ -421,38 +483,64 @@ function startTourney() {
   const picked = opts.mode === 'newest'
     ? p.slice().sort((a, b) => (b.ad || '').localeCompare(a.ad || '')).slice(0, size)
     : shuffle(p).slice(0, size);
-  tourney = Object.assign({ size, idx: 0, winners: [], out: [], done: false, champion: null, label: opts.year === 'all' ? 'Alle Favoriten' : 'Favoriten ' + opts.year, startedAt: Date.now() }, setupRound(picked));
+  const base = { size, idx: 0, winners: [], out: [], done: false, champion: null, label: opts.year === 'all' ? 'Alle Favoriten' : 'Favoriten ' + opts.year, startedAt: Date.now() };
+  if (opts.format === 'swiss') {
+    const players = {};
+    picked.forEach(t => players[t.id] = { t, pts: 0, w: 0, l: 0, opp: [], bye: 0, rnd: Math.random() });
+    tourney = Object.assign(base, { format: 'swiss', phase: 'swiss', players, round: 1, rounds: opts.rounds, cut: cutFor(size), played: 0, total: duelsFor(size) });
+    swissPair(tourney);
+  } else {
+    tourney = Object.assign(base, { format: 'ko' }, setupRound(picked));
+  }
   undoStack = []; stopPlayback();
   LS.set('tourney', tourney);
   view = 'battle'; render();
-  if (opts.autoplay) play(tourney.entrants[0], 0);
+  if (opts.autoplay) play(curPair(tourney)[0]);
 }
 function roundName(n, qual) { return qual ? 'Qualifikation' : ({ 2: 'Finale', 4: 'Halbfinale', 8: 'Viertelfinale', 16: 'Achtelfinale' }[n] || `Runde der ${n}`); }
 const curRoundName = t => roundName(t.roundTotal || t.entrants.length, t.qual);
+const inSwiss = t => t.format === 'swiss' && t.phase === 'swiss';
+const roundLabel = t => inSwiss(t) ? `Vorrunde ${t.round} von ${t.rounds}` : (t.format === 'swiss' ? 'Endrunde · ' : '') + curRoundName(t);
+function curPair(t) {
+  if (inSwiss(t)) { const [a, b] = t.pairs[t.idx]; return [t.players[a].t, t.players[b].t]; }
+  return [t.entrants[t.idx * 2], t.entrants[t.idx * 2 + 1]];
+}
 function pick(side) {
   if (!tourney || tourney.done) return;
   const t = tourney;
-  const a = t.entrants[t.idx * 2], b = t.entrants[t.idx * 2 + 1];
+  const [a, b] = curPair(t);
   const w = side === 0 ? a : b, l = side === 0 ? b : a;
-  const cards = document.querySelectorAll('.card');
-  cards.forEach((c, i) => c.classList.add(i === side ? 'win' : 'lose'));
+  document.querySelectorAll('.card').forEach((c, i) => c.classList.add(i === side ? 'win' : 'lose'));
   document.querySelectorAll('.win-btn').forEach(b => b.disabled = true);
   undoStack.push(JSON.stringify(t));
-  const total = t.roundTotal || t.entrants.length;
-  const remainingAfter = total - t.entrants.length / 2;
-  t.winners.push(w);
-  t.out.push({ t: l, place: remainingAfter + 1, rn: curRoundName(t) });
-  t.idx++;
-  if (t.idx * 2 >= t.entrants.length) {
-    const next = t.winners.concat(t.byes || []);
-    if (next.length === 1) { t.done = true; t.champion = w; saveChampion(); }
-    else Object.assign(t, { winners: [], idx: 0 }, setupRound(next));
+  if (t.format === 'swiss') t.played++;
+  if (inSwiss(t)) {
+    const W = t.players[w.id], L = t.players[l.id];
+    W.pts++; W.w++; L.l++; W.opp.push(l.id); L.opp.push(w.id);
+    t.idx++;
+    if (t.idx >= t.pairs.length) {
+      if (t.round >= t.rounds) startSwissKO(t);
+      else { t.round++; swissPair(t); }
+    }
+    if (t.done) saveChampion();
+  } else {
+    const total = t.roundTotal || t.entrants.length;
+    const remainingAfter = total - t.entrants.length / 2;
+    t.winners.push(w);
+    t.out.push({ t: l, place: remainingAfter + 1, rn: curRoundName(t) });
+    t.idx++;
+    if (t.idx * 2 >= t.entrants.length) {
+      const next = t.winners.concat(t.byes || []);
+      if (next.length === 1) { t.done = true; t.champion = w; saveChampion(); }
+      else Object.assign(t, { winners: [], idx: 0 }, setupRound(next, !!t.seeded));
+    }
   }
   LS.set('tourney', tourney);
   setTimeout(() => {
+    if (!tourney) return;
     stopEmbed();
     view = tourney.done ? 'result' : 'battle'; render();
-    if (!tourney.done && opts.autoplay) play(tourney.entrants[tourney.idx * 2], 0);
+    if (!tourney.done && opts.autoplay) play(curPair(tourney)[0]);
   }, 320);
 }
 function undo() {
@@ -465,10 +553,35 @@ function saveChampion() {
   h.unshift({ t: tourney.champion, size: tourney.size, label: tourney.label, at: Date.now() });
   LS.set('hall', h.slice(0, 30));
 }
+const rec = p => `${p.w}–${p.l}${p.bye ? ' (Freilos)' : ''}`;
 function ranking() {
-  const outs = tourney.out.map(o => ({ t: o.t, place: o.place || o.r / 2 + 1, rn: o.rn || roundName(o.r) }))
-    .sort((x, y) => x.place - y.place);
-  return [{ t: tourney.champion, place: 1 }].concat(outs);
+  const t = tourney;
+  if (t.format !== 'swiss') {
+    const outs = t.out.map(o => ({ t: o.t, place: o.place || o.r / 2 + 1, info: 'raus: ' + (o.rn || roundName(o.r)) }))
+      .sort((x, y) => x.place - y.place);
+    return [{ t: t.champion, place: 1 }].concat(outs);
+  }
+  const st = swissStandings(t);
+  const pos = {}; st.forEach((x, i) => pos[x.id] = i);
+  const res = [];
+  let koIds = new Set();
+  if (t.cut) {
+    const P = t.players;
+    res.push({ t: t.champion, place: 1, info: `Vorrunde ${rec(P[t.champion.id])}` });
+    t.out.slice().sort((x, y) => x.place - y.place || pos[x.t.id] - pos[y.t.id])
+      .forEach(o => res.push({ t: o.t, place: o.place, info: `${o.rn} · Vorrunde ${rec(P[o.t.id])}` }));
+    koIds = new Set(res.map(e => e.t.id));
+  }
+  // restliche Plätze nach Vorrunden-Wertung; gleiche Punkte + gleiche Buchholz = gleicher Platz
+  let prev = null, place = 0;
+  st.filter(x => !koIds.has(x.id)).forEach((x, i) => {
+    const rank = res.length + 1;
+    if (!prev || x.pts !== prev.pts || x.bh !== prev.bh) place = rank;
+    prev = x;
+    const p = t.players[x.id];
+    res.push({ t: p.t, place, info: `Vorrunde ${rec(p)} · Buchholz ${x.bh}` });
+  });
+  return res;
 }
 const placeLabel = e => ({ 1: '🥇', 2: '🥈', 3: '🥉' }[e.place] || `${e.place}.`);
 async function share() {
@@ -526,7 +639,7 @@ function renderWelcome() {
     <div class="hero">
       <div class="big">🎧</div>
       <h1>Welcher Lieblingssong gewinnt?</h1>
-      <p class="muted">Deine Spotify-Favoriten treten im K.-o.-System gegeneinander an. Alles läuft auf deinem iPhone – auswählen, abspielen, abstimmen.</p>
+      <p class="muted">Deine Spotify-Favoriten treten im Duell gegeneinander an – im Schweizer System oder im K.-o. Alles läuft auf deinem iPhone – auswählen, abspielen, abstimmen.</p>
     </div>
     ${hasCid ? `<button class="btn primary" data-act="login">Mit Spotify anmelden</button>` : `<button class="btn primary" data-act="settings">Einrichten</button>`}
     <button class="btn ghost" data-act="demo">Demo ausprobieren</button>`;
@@ -546,7 +659,7 @@ function renderHome() {
       <div><b>❤️ ${n.toLocaleString('de-DE')} Lieblingssongs</b><div class="small muted">${library ? 'geladen am ' + fmtDate(library.loadedAt) : 'noch nicht geladen'}</div></div>
       ${demo ? '' : `<button class="chip" data-act="reload">↻ ${library ? 'Aktualisieren' : 'Laden'}</button>`}
     </div>
-    ${running ? `<div class="panel"><b>⏸ Laufendes Battle</b><div class="small muted">${curRoundName(tourney)} · ${tourney.out.length} von ${tourney.size - 1} Duellen gespielt</div>
+    ${running ? `<div class="panel"><b>⏸ Laufendes Battle</b><div class="small muted">${roundLabel(tourney)} · ${playedOf(tourney)} von ${totalDuels(tourney)} Duellen gespielt</div>
       <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" data-act="resume">Fortsetzen</button><button class="btn ghost" style="margin:0;flex:.5" data-act="discard">Verwerfen</button></div></div>` : ''}
     ${library ? `
     <h2>Neues Battle</h2>
@@ -559,6 +672,16 @@ function renderHome() {
     ${seg('mode', [['random', '🎲 Zufällig'], ['newest', '🆕 Neueste']])}
     <div class="label">Teilnehmer</div>
     ${seg('size', sizes.map(s => s === 'all' ? ['all', 'Alle'] : [s, s, s > p]))}
+    <div class="label">Modus</div>
+    ${seg('format', [['swiss', '📊 Schweizer System'], ['ko', '⚔️ K.-o.']])}
+    <div class="hint">${opts.format === 'swiss'
+      ? 'Vorrunde mit Punkten: Songs mit gleicher Bilanz treten gegeneinander an, niemand fliegt nach einer Niederlage raus. Danach K.-o. der Besten mit Setzliste. Genauere Rangliste.'
+      : 'Klassisches K.-o.: eine Niederlage = raus. Am schnellsten, aber nur der Sieger ist sicher.'}</div>
+    ${opts.format === 'swiss' ? `
+    <div class="label">Vorrunden (Duelle pro Song)</div>
+    ${seg('rounds', [[3, '3'], [4, '4'], [5, '5'], [6, '6']])}
+    <div class="label">Endrunde im K.-o.</div>
+    ${seg('cut', [[0, 'Keine'], [8, 'Top 8'], [16, 'Top 16'], [32, 'Top 32']].map(([v, l]) => [v, l, v > pow2floor(sizeOf(p))]))}` : ''}
     <div class="label">Abspielen über</div>
     ${seg('player', [['app', '📱 Spotify-App'], ['embed', '▶ Im Songbattle']])}
     <div class="hint">${opts.player === 'app' ? 'Ganzer Song über die Spotify-App auf diesem iPhone (Premium). Songbattle bleibt dabei offen.' : 'Player direkt in Songbattle, ohne App-Wechsel. Je nach Konto oft nur 30-Sekunden-Vorschau.'}</div>
@@ -566,7 +689,7 @@ function renderHome() {
     ${seg('start', [[0, 'Anfang'], [30000, '0:30'], [60000, '1:00'], ['mid', 'Mitte']])}` : ''}
     <div class="row" style="margin-top:12px"><div><b>Auto-Play</b><div class="small muted">Song links/oben startet bei jedem neuen Duell</div></div>
       <label class="switch"><input type="checkbox" data-act="autoplay" ${opts.autoplay ? 'checked' : ''}><span></span></label></div>
-    <div style="margin-top:16px"><button class="btn primary" data-act="start">⚔️ Battle starten (${sizeOf(p)} Songs · ${Math.max(0, sizeOf(p) - 1)} Duelle)</button></div>
+    <div style="margin-top:16px"><button class="btn primary" data-act="start">⚔️ Battle starten (${sizeOf(p)} Songs · ${duelsFor(sizeOf(p))} Duelle)</button></div>
     ` : `<button class="btn primary" data-act="reload">❤️ Lieblingssongs laden</button>`}
     ${hall.length ? `<h2>Hall of Fame</h2><div class="panel" style="padding:6px 14px"><ul class="list">${hall.slice(0, 10).map(h => `
       <li>${cover(h.t)}<div class="tx"><div><b>${esc(h.t.n)}</b></div><div class="s">${esc(h.t.a)} · ${h.size} Songs · ${fmtDate(h.at)}</div></div></li>`).join('')}</ul></div>` : ''}
@@ -580,14 +703,17 @@ function refreshChipSoon() {
 }
 
 function renderBattle() {
-  const t = tourney, total = t.entrants.length / 2;
-  const a = t.entrants[t.idx * 2], b = t.entrants[t.idx * 2 + 1];
-  const pct = Math.round(t.out.length / (t.size - 1) * 100);
+  const t = tourney, sw = inSwiss(t);
+  const total = sw ? t.pairs.length : t.entrants.length / 2;
+  const [a, b] = curPair(t);
+  const pct = Math.round(playedOf(t) / totalDuels(t) * 100);
+  const recLine = tr => { if (!sw) return ''; const p = t.players[tr.id]; return `<div class="rec">⭐ ${p.pts} ${p.pts === 1 ? 'Punkt' : 'Punkte'} · ${p.w}–${p.l}</div>`; };
+  const sub = sw ? (t.byeId ? ' · 1 Freilos' : '') : (t.byes && t.byes.length ? ` · ${t.byes.length} Songs mit Freilos` : '');
   const card = (tr, side) => `
     <div class="card" data-uri="${esc(tr.uri)}">
       <div class="main">
         <button class="cover" data-act="play" data-side="${side}" aria-label="Abspielen">${cover(tr)}<span class="pbtn">▶</span></button>
-        <div class="meta"><div class="t">${esc(tr.n)}</div><div class="a">${esc(tr.a)}</div><div class="al">${esc(tr.al)}</div></div>
+        <div class="meta"><div class="t">${esc(tr.n)}</div><div class="a">${esc(tr.a)}</div><div class="al">${esc(tr.al)}</div>${recLine(tr)}</div>
       </div>
       <div class="embed-host"></div>
       <button class="win-btn" data-act="pick" data-side="${side}">👑 Weiter</button>
@@ -595,10 +721,11 @@ function renderBattle() {
   app.innerHTML = `
     <div class="top">
       <button class="icon-btn" data-act="home" aria-label="Menü">☰</button>
-      <div class="round"><b>${curRoundName(t)}</b><span>Duell ${t.idx + 1} von ${total}${t.byes && t.byes.length ? ` · ${t.byes.length} Songs mit Freilos` : ''}</span></div>
+      <div class="round"><b>${roundLabel(t)}</b><span>Duell ${t.idx + 1} von ${total}${sub}</span></div>
       <button class="icon-btn" data-act="undo" aria-label="Rückgängig" ${undoStack.length ? '' : 'disabled'}>↶</button>
     </div>
     <div class="progress"><i style="width:${pct}%"></i></div>
+    <div class="small muted" style="text-align:center;margin:-8px 0 6px">${playedOf(t)} von ${totalDuels(t)} Duellen gespielt</div>
     <div class="arena">${card(a, 0)}<div class="vs">VS</div>${card(b, 1)}</div>
     <div style="text-align:center;margin-top:12px">${opts.player === 'app' ? '<button id="devchip" class="chip" data-act="devices">…</button>' : '<span class="chip">▶ Player im Songbattle</span>'}</div>`;
   updatePlaying();
@@ -617,9 +744,9 @@ function renderResult() {
     </div>
     <div class="card" data-uri="${esc(c.uri)}" style="background:none;padding:0;margin-top:12px"><button class="btn primary" data-act="playchamp">▶ Champion abspielen</button><div class="embed-host"></div></div>
     <button class="btn" data-act="share">📤 Ergebnis teilen</button>
-    <h2>Rangliste · ${tourney.size} Songs</h2>
+    <h2>Rangliste · ${tourney.size} Songs${tourney.format === 'swiss' ? ` · ${tourney.rounds} Vorrunden${tourney.cut ? ' + Top ' + tourney.cut : ''}` : ''}</h2>
     <div class="panel" style="padding:6px 14px"><ul class="list">${r.map(e => `
-      <li><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.rn ? ' · raus: ' + e.rn : ''}</div></div>
+      <li><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.info ? '<br>' + esc(e.info) : ''}</div></div>
       ${e.t.id.startsWith('demo') ? '' : `<a href="https://open.spotify.com/track/${esc(e.t.id)}" target="_blank" rel="noopener" aria-label="In Spotify öffnen">↗</a>`}</li>`).join('')}</ul></div>
     <button class="btn primary" data-act="new" style="margin-top:8px">⚔️ Neues Battle</button>`;
 }
@@ -663,7 +790,7 @@ document.addEventListener('click', async e => {
     case 'reload': return refreshLibrary();
     case 'opt': {
       const k = el.dataset.k, v = el.dataset.v;
-      opts[k] = ((k === 'size' && v !== 'all') || (k === 'start' && v !== 'mid')) ? +v : v;
+      opts[k] = ((k === 'size' && v !== 'all') || (k === 'start' && v !== 'mid') || k === 'rounds' || k === 'cut') ? +v : v;
       if (k === 'player') stopPlayback();
       saveOpts(); return render();
     }
@@ -672,7 +799,7 @@ document.addEventListener('click', async e => {
     case 'discard': if (confirm('Laufendes Battle verwerfen?')) { tourney = null; LS.del('tourney'); render(); } return;
     case 'pick': return pick(+el.dataset.side);
     case 'undo': return undo();
-    case 'play': return play(tourney.entrants[tourney.idx * 2 + (+el.dataset.side)]);
+    case 'play': return play(curPair(tourney)[+el.dataset.side]);
     case 'playchamp': return play(tourney.champion);
     case 'share': return share();
     case 'devices': return openDeviceSheet();
