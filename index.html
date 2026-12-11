@@ -123,6 +123,9 @@ const TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const API = 'https://api.spotify.com/v1';
 const SCOPES = 'user-library-read user-read-playback-state user-modify-playback-state';
 const REDIRECT = location.origin + location.pathname;
+// Client ID der Spotify-App „Songbattle“ (bei PKCE-Login kein Geheimnis). In den Einstellungen änderbar.
+const DEFAULT_CLIENT_ID = '566ec2e1e0c5419bbf9c16c882e1cf63';
+if (!localStorage.getItem('sb_clientId')) localStorage.setItem('sb_clientId', JSON.stringify(DEFAULT_CLIENT_ID));
 
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('sb_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
