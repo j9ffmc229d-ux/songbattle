@@ -47,7 +47,9 @@ Spotify verlangt für die Anmeldung eine HTTPS-Adresse.
     tippen, Spotify öffnet sich, oben links zurück zu Songbattle, und der Song startet.
   - **▶ Im Songbattle:** Spotify-Player direkt in der Karte, ohne App-Wechsel. Ist Safari nicht bei
     open.spotify.com angemeldet, hörst du nur eine 30-Sekunden-Vorschau.
-- Cover antippen = abspielen/pausieren · **👑 Weiter** = Gewinner · ↶ = rückgängig.
+- **Player in jeder Karte:** ▶/❚❚, **↺ 15 / 15 ↻** (15 Sekunden zurück/vor) und eine **Spulleiste** – alles direkt im Songbattle.
+  Mit „📱 Spotify-App“ läuft der ganze Song (Premium); den Ton liefert die Spotify-App im Hintergrund, du bleibst im Songbattle.
+- **👑 Weiter** = Gewinner · ↶ = rückgängig.
 - Ein laufendes Battle wird gespeichert und kann später fortgesetzt werden.
 
 ## Häufige Probleme

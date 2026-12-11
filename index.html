@@ -59,12 +59,12 @@ select,input[type=text]{width:100%;padding:13px 12px;border-radius:12px;backgrou
 .round b{display:block;font-size:18px}
 .round span{font-size:13px;color:var(--muted)}
 .arena{flex:1;display:flex;flex-direction:column;justify-content:center;gap:4px}
-.card{background:var(--card);border-radius:22px;padding:12px;display:flex;flex-direction:column;gap:12px;border:2px solid transparent;transition:transform .2s,border-color .2s,opacity .2s}
+.card{background:var(--card);border-radius:22px;padding:12px;display:flex;flex-direction:column;gap:8px;border:2px solid transparent;transition:transform .2s,border-color .2s,opacity .2s}
 .card.playing{border-color:var(--accent)}
 .card.win{border-color:var(--gold);transform:scale(1.02)}
 .card.lose{opacity:.25;transform:scale(.97)}
 .card .main{display:flex;gap:14px;align-items:center}
-.cover{position:relative;width:min(34vw,140px);aspect-ratio:1;border-radius:14px;overflow:hidden;flex:none;background:var(--card2)}
+.cover{position:relative;width:min(27vw,112px);aspect-ratio:1;border-radius:14px;overflow:hidden;flex:none;background:var(--card2)}
 .cover img{width:100%;height:100%;object-fit:cover;display:block}
 .cover .ph{width:100%;height:100%;display:grid;place-items:center;font-size:40px}
 .cover .pbtn{position:absolute;inset:auto 8px 8px auto;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.65);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:grid;place-items:center;font-size:18px;color:#fff}
@@ -73,6 +73,17 @@ select,input[type=text]{width:100%;padding:13px 12px;border-radius:12px;backgrou
 .meta .t{font-weight:700;font-size:18px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .meta .a{color:var(--muted);font-size:15px;margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .meta .al{color:var(--muted);font-size:12px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}
+.ctrl{display:flex;flex-direction:column;gap:6px}
+.bar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.bar span{width:34px;text-align:center;flex:none}
+input.seek{-webkit-appearance:none;appearance:none;flex:1;height:28px;background:transparent;margin:0}
+input.seek::-webkit-slider-runnable-track{height:5px;border-radius:9px;background:linear-gradient(90deg,var(--accent) var(--p,0%),var(--card2) var(--p,0%))}
+input.seek::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#fff;margin-top:-6.5px;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.card:not(.loaded) input.seek::-webkit-slider-thumb{background:var(--muted)}
+.cbtns{display:flex;gap:8px;justify-content:center}
+.cbtn{flex:1;max-width:110px;padding:10px 6px;border-radius:12px;background:var(--card2);font-weight:700;font-size:15px}
+.cbtn.play{flex:1.3;max-width:140px;background:var(--accent);color:#fff;font-size:18px}
+.cbtn:active{transform:scale(.96)}
 .win-btn{padding:14px;border-radius:14px;background:var(--card2);font-weight:700;font-size:17px}
 .win-btn:active{background:var(--gold);color:#000}
 .vs{align-self:center;font-weight:900;font-size:18px;letter-spacing:.1em;color:var(--muted);padding:4px 14px}
@@ -262,7 +273,7 @@ function startDemo() { demo = true; LS.set('demo', true); library = demoLibrary(
 //  'app'   = Spotify-App auf dem iPhone, ferngesteuert über Spotify Connect (ganzer Song, Premium)
 //  'embed' = Spotify-Player direkt in Songbattle eingebettet (kein App-Wechsel; je nach Konto oft nur Vorschau)
 const devIcon = t => ({ Computer: '💻', Smartphone: '📱', Speaker: '🔊', TV: '📺', Tablet: '📱' }[t] || '🎵');
-let pendingTrack = null;   // Song, der nach Rückkehr aus der Spotify-App starten soll
+let pendingTrack = null, pendingPos = null;   // Song, der nach Rückkehr aus der Spotify-App starten soll
 async function fetchDevices() {
   if (demo) { devices = [{ id: 'iph', name: 'iPhone (Demo)', type: 'Smartphone', is_active: true }, { id: 'box', name: 'Wohnzimmer (Demo)', type: 'Speaker' }]; return devices; }
   const j = await api('/me/player/devices');
@@ -281,38 +292,87 @@ function startPos(dur) {
   if (opts.start === 'mid') return Math.floor(dur * 0.4);
   return Math.min(opts.start, Math.max(0, dur - 15000));
 }
-function play(track) { return opts.player === 'embed' ? playEmbed(track) : playConnect(track); }
-function stopPlayback() { stopEmbed(); playing = null; }
-async function playConnect(track, isRetry) {
-  if (demo) { playing = playing === track.uri ? null : track.uri; updatePlaying(); toast(playing ? `▶ Demo: „${track.n}“ läuft in der Spotify-App` : '⏸ Pausiert'); return; }
-  if (playing === track.uri) {
-    playing = null; updatePlaying();
-    try { await api('/me/player/pause', { method: 'PUT' }); } catch { }
-    return;
-  }
+// Wiedergabezustand des aktuell geladenen Songs (für Play/Pause, Spulen, Fortschrittsleiste)
+let pb = null;          // { uri, track, pos, dur, paused, at, cmdAt }
+const pbPos = () => !pb ? 0 : Math.max(0, Math.min(pb.dur || Infinity, pb.paused ? pb.pos : pb.pos + (Date.now() - pb.at)));
+function setPb(track, pos, paused, dur) {
+  pb = { uri: track.uri, track, pos, dur: dur || (pb && pb.uri === track.uri && pb.dur) || track.d || 0, paused, at: Date.now(), cmdAt: Date.now() };
+  playing = paused ? null : track.uri;
+  updatePlaying(); updateProgress();
+}
+function play(track) {
+  if (!track) return;
+  if (pb && pb.uri === track.uri) return pb.paused ? resume() : pause();
+  return opts.player === 'embed' ? playEmbed(track) : playConnect(track);
+}
+function stopPlayback() { stopEmbed(); pb = null; playing = null; updatePlaying(); }
+async function pause() {
+  if (!pb) return;
+  const pos = pbPos(); setPb(pb.track, pos, true);
+  if (demo) return;
+  if (opts.player === 'embed') { try { embedCtl && embedCtl.pause(); } catch { } return; }
+  try { await api('/me/player/pause', { method: 'PUT' }); } catch { }
+}
+async function resume() {
+  if (!pb) return;
+  const t = pb.track, pos = pbPos();
+  if (opts.player === 'embed') { setPb(t, pos, false); if (!demo) { try { embedCtl ? embedCtl.resume() : playEmbed(t, pos); } catch { } } return; }
+  if (demo) return setPb(t, pos, false);
+  const dev = chosenDevice();
+  try {
+    await api('/me/player/play' + (dev ? '?device_id=' + encodeURIComponent(dev.id) : ''), { method: 'PUT' });
+    setPb(t, pos, false);
+  } catch (e) { pb = null; return playConnect(t, false, pos); }   // Gerät weg → Song an gleicher Stelle neu starten
+}
+async function seekTo(track, ms) {
+  if (!track) return;
+  const dur = (pb && pb.uri === track.uri && pb.dur) || track.d || 0;
+  ms = Math.max(0, dur ? Math.min(ms, dur - 1000) : ms);
+  if (!pb || pb.uri !== track.uri) return opts.player === 'embed' ? playEmbed(track, ms) : playConnect(track, false, ms);
+  pb.pos = ms; pb.at = Date.now(); pb.cmdAt = Date.now(); updateProgress();
+  if (demo) return;
+  if (opts.player === 'embed') { try { embedCtl && embedCtl.seek(ms / 1000); } catch { } return; }
+  const dev = chosenDevice();
+  try { await api('/me/player/seek?position_ms=' + Math.round(ms) + (dev ? '&device_id=' + encodeURIComponent(dev.id) : ''), { method: 'PUT' }); }
+  catch (e) { if (e.status === 404 || e.status === 502) { pb = null; return playConnect(track, false, ms); } errToast(e); }
+}
+async function playConnect(track, isRetry, pos) {
+  if (pos == null) pos = startPos(track.d);
+  if (demo) { setPb(track, pos, false); toast(`▶ Demo: „${track.n}“ läuft`); return; }
   let dev = chosenDevice();
   if (!dev) { try { await fetchDevices(); } catch (e) { return errToast(e); } dev = chosenDevice(); }
-  if (!dev) return openWakeSheet(track);
+  if (!dev) return openWakeSheet(track, pos);
   try {
-    await api('/me/player/play?device_id=' + encodeURIComponent(dev.id), { method: 'PUT', body: { uris: [track.uri], position_ms: startPos(track.d) } });
-    playing = track.uri; updatePlaying(); updateDeviceChip();
+    await api('/me/player/play?device_id=' + encodeURIComponent(dev.id), { method: 'PUT', body: { uris: [track.uri], position_ms: Math.round(pos) } });
+    setPb(track, pos, false); updateDeviceChip();
   } catch (e) {
     if ((e.status === 404 || e.status === 502) && !isRetry) {   // Gerät schläft oder ID hat sich geändert
       try { await fetchDevices(); } catch { }
-      if (chosenDevice()) return playConnect(track, true);
-      return openWakeSheet(track);
+      if (chosenDevice()) return playConnect(track, true, pos);
+      return openWakeSheet(track, pos);
     }
-    if (e.status === 404 || e.status === 502) return openWakeSheet(track);
+    if (e.status === 404 || e.status === 502) return openWakeSheet(track, pos);
     if (e.status === 403) {
       toast('Fernsteuerung braucht Spotify Premium – ich schalte auf den eingebauten Player um.');
-      opts.player = 'embed'; saveOpts(); return playEmbed(track);
+      opts.player = 'embed'; saveOpts(); return playEmbed(track, pos);
     }
     errToast(e);
   }
 }
+// Fortschritt regelmäßig mit Spotify abgleichen (falls in der Spotify-App gespult/pausiert wurde)
+setInterval(async () => {
+  if (!pb || demo || opts.player !== 'app' || document.visibilityState !== 'visible' || Date.now() - pb.cmdAt < 2500) return;
+  try {
+    const st = await api('/me/player');
+    if (!st || !st.item || !pb) return;
+    if (st.item.uri !== pb.uri) { if (st.is_playing) { pb = null; playing = null; updatePlaying(); updateProgress(); } return; }
+    Object.assign(pb, { pos: st.progress_ms, at: Date.now(), paused: !st.is_playing, dur: st.item.duration_ms });
+    playing = pb.paused ? null : pb.uri; updatePlaying();
+  } catch { }
+}, 4000);
 // iOS legt die Spotify-App schlafen, wenn sie im Hintergrund nichts spielt. Dann kurz öffnen.
-function openWakeSheet(track) {
-  pendingTrack = track;
+function openWakeSheet(track, pos) {
+  pendingTrack = track; pendingPos = pos;
   sheet(`<h2 style="margin-top:0">📱 Spotify-App aufwecken</h2>
     <p class="small muted">Die Spotify-App auf deinem iPhone ist gerade nicht erreichbar (iOS pausiert sie im Hintergrund).</p>
     <ol class="steps small"><li>Unten tippen – Spotify öffnet sich.</li><li>Oben links auf <b>„◀ Safari“</b> bzw. <b>„◀ Songbattle“</b> tippen.</li><li>Der Song startet dann automatisch.</li></ol>
@@ -326,7 +386,7 @@ document.addEventListener('visibilitychange', async () => {
   await sleep(400);
   try { await fetchDevices(); } catch { }
   updateDeviceChip();
-  if (chosenDevice()) playConnect(t, true); else toast('Spotify noch nicht bereit – tippe nochmal auf ▶.');
+  if (chosenDevice()) playConnect(t, true, pendingPos); else toast('Spotify noch nicht bereit – tippe nochmal auf ▶.');
 });
 
 // Eingebetteter Player (Spotify iFrame API)
@@ -342,33 +402,77 @@ function loadEmbedApi() {
   });
   return embedApi;
 }
+let embedCtl = null;
 function stopEmbed() {
+  try { embedCtl && embedCtl.destroy(); } catch { }
+  embedCtl = null;
   document.querySelectorAll('.embed-host').forEach(h => h.innerHTML = '');
-  if (opts.player === 'embed') { playing = null; updatePlaying(); }
+  if (opts.player === 'embed') { pb = null; playing = null; updatePlaying(); updateProgress(); }
 }
-async function playEmbed(track) {
+async function playEmbed(track, pos) {
+  if (pos == null) pos = 0;
   const card = [...document.querySelectorAll('.card[data-uri]')].find(c => c.dataset.uri === track.uri);
-  const wasPlaying = playing === track.uri;
   stopEmbed();
-  if (wasPlaying || !card) { updatePlaying(); return; }
-  playing = track.uri; updatePlaying();
+  if (!card) return;
   const host = card.querySelector('.embed-host');
-  if (demo) { host.innerHTML = `<div class="demo-embed">▶ Demo-Player: „${esc(track.n)}“</div>`; return; }
+  setPb(track, pos, false);
+  if (demo) { host.innerHTML = `<div class="demo-embed">Demo: Spotify-Player für „${esc(track.n)}“</div>`; return; }
   host.innerHTML = '<div></div>';
   try {
     const IFrameAPI = await loadEmbedApi();
-    if (playing !== track.uri) return;
+    if (!pb || pb.uri !== track.uri) return;
     IFrameAPI.createController(host.firstChild, { uri: track.uri, width: '100%', height: 80 }, ctl => {
+      embedCtl = ctl;
+      let seeked = !pos;
       ctl.addListener('ready', () => { try { ctl.play(); } catch { } });
+      ctl.addListener('playback_update', e => {
+        if (!pb || pb.uri !== track.uri || embedCtl !== ctl) return;
+        const d = e.data || {};
+        if (!seeked && !d.isPaused && d.duration) { seeked = true; try { ctl.seek(Math.min(pos, d.duration - 1000) / 1000); } catch { } return; }
+        Object.assign(pb, { pos: d.position || 0, dur: d.duration || pb.dur, paused: !!d.isPaused, at: Date.now() });
+        playing = pb.paused ? null : pb.uri; updatePlaying();
+      });
     });
-  } catch (e) { errToast(e); playing = null; updatePlaying(); }
+  } catch (e) { errToast(e); pb = null; playing = null; updatePlaying(); }
 }
+const fmtTime = ms => { ms = Math.max(0, Math.round(ms / 1000)); return Math.floor(ms / 60) + ':' + String(ms % 60).padStart(2, '0'); };
+let dragging = null;    // uri des Reglers, der gerade gezogen wird
 function updatePlaying() {
   document.querySelectorAll('.card[data-uri]').forEach(c => {
-    const on = c.dataset.uri === playing;
+    const cur = pb && pb.uri === c.dataset.uri, on = cur && !pb.paused;
     c.classList.toggle('playing', on);
-    const b = c.querySelector('.pbtn'); if (b) b.textContent = on ? '❚❚' : '▶';
+    c.classList.toggle('loaded', !!cur);
+    c.querySelectorAll('.pbtn, .cbtn.play').forEach(b => b.textContent = on ? '❚❚' : '▶');
   });
+}
+function updateProgress() {
+  document.querySelectorAll('.card[data-uri]').forEach(c => {
+    const r = c.querySelector('input.seek'); if (!r) return;
+    const cur = pb && pb.uri === c.dataset.uri;
+    const dur = cur && pb.dur ? pb.dur : +r.dataset.d;
+    if (+r.max !== dur) r.max = dur;
+    c.querySelector('.dur').textContent = fmtTime(dur);
+    if (dragging === c.dataset.uri) return;
+    const pos = cur ? pbPos() : 0;
+    r.value = pos;
+    r.style.setProperty('--p', (dur ? pos / dur * 100 : 0) + '%');
+    c.querySelector('.cur').textContent = fmtTime(pos);
+  });
+}
+setInterval(() => { if (pb && !pb.paused) updateProgress(); }, 250);
+const ctrlHtml = tr => `
+  <div class="ctrl">
+    <div class="bar"><span class="cur">0:00</span><input type="range" class="seek" min="0" max="${tr.d || 0}" data-d="${tr.d || 0}" step="1000" value="0" data-uri="${esc(tr.uri)}" aria-label="Spulen"><span class="dur">${fmtTime(tr.d || 0)}</span></div>
+    <div class="cbtns">
+      <button class="cbtn" data-act="seekrel" data-d="-15000" data-uri="${esc(tr.uri)}" aria-label="15 Sekunden zurück">↺ 15</button>
+      <button class="cbtn play" data-act="play" data-uri="${esc(tr.uri)}" aria-label="Abspielen/Pause">▶</button>
+      <button class="cbtn" data-act="seekrel" data-d="15000" data-uri="${esc(tr.uri)}" aria-label="15 Sekunden vor">15 ↻</button>
+    </div>
+  </div>`;
+function trackByUri(uri) {
+  if (!tourney) return null;
+  const list = (tourney.done ? [] : curPair(tourney)).concat(tourney.champion || []);
+  return list.find(t => t && t.uri === uri) || null;
 }
 function updateDeviceChip() {
   const el = $('#devchip'); if (!el) return;
@@ -684,7 +788,7 @@ function renderHome() {
     ${seg('cut', [[0, 'Keine'], [8, 'Top 8'], [16, 'Top 16'], [32, 'Top 32']].map(([v, l]) => [v, l, v > pow2floor(sizeOf(p))]))}` : ''}
     <div class="label">Abspielen über</div>
     ${seg('player', [['app', '📱 Spotify-App'], ['embed', '▶ Im Songbattle']])}
-    <div class="hint">${opts.player === 'app' ? 'Ganzer Song über die Spotify-App auf diesem iPhone (Premium). Songbattle bleibt dabei offen.' : 'Player direkt in Songbattle, ohne App-Wechsel. Je nach Konto oft nur 30-Sekunden-Vorschau.'}</div>
+    <div class="hint">${opts.player === 'app' ? 'Ganzer Song mit Premium – gesteuert hier im Songbattle (Play/Pause, Spulen). Den Ton liefert die Spotify-App im Hintergrund, du musst sie nicht öffnen.' : 'Player direkt in Songbattle, ohne App-Wechsel. Je nach Konto oft nur 30-Sekunden-Vorschau.'}</div>
     ${opts.player === 'app' ? `<div class="label">Startpunkt im Song</div>
     ${seg('start', [[0, 'Anfang'], [30000, '0:30'], [60000, '1:00'], ['mid', 'Mitte']])}` : ''}
     <div class="row" style="margin-top:12px"><div><b>Auto-Play</b><div class="small muted">Song links/oben startet bei jedem neuen Duell</div></div>
@@ -712,9 +816,10 @@ function renderBattle() {
   const card = (tr, side) => `
     <div class="card" data-uri="${esc(tr.uri)}">
       <div class="main">
-        <button class="cover" data-act="play" data-side="${side}" aria-label="Abspielen">${cover(tr)}<span class="pbtn">▶</span></button>
+        <button class="cover" data-act="play" data-uri="${esc(tr.uri)}" aria-label="Abspielen">${cover(tr)}<span class="pbtn">▶</span></button>
         <div class="meta"><div class="t">${esc(tr.n)}</div><div class="a">${esc(tr.a)}</div><div class="al">${esc(tr.al)}</div>${recLine(tr)}</div>
       </div>
+      ${ctrlHtml(tr)}
       <div class="embed-host"></div>
       <button class="win-btn" data-act="pick" data-side="${side}">👑 Weiter</button>
     </div>`;
@@ -728,7 +833,7 @@ function renderBattle() {
     <div class="small muted" style="text-align:center;margin:-8px 0 6px">${playedOf(t)} von ${totalDuels(t)} Duellen gespielt</div>
     <div class="arena">${card(a, 0)}<div class="vs">VS</div>${card(b, 1)}</div>
     <div style="text-align:center;margin-top:12px">${opts.player === 'app' ? '<button id="devchip" class="chip" data-act="devices">…</button>' : '<span class="chip">▶ Player im Songbattle</span>'}</div>`;
-  updatePlaying();
+  updatePlaying(); updateProgress();
   refreshChipSoon();
 }
 
@@ -742,13 +847,14 @@ function renderResult() {
       <div class="t">${esc(c.n)}</div>
       <div class="muted">${esc(c.a)}</div>
     </div>
-    <div class="card" data-uri="${esc(c.uri)}" style="background:none;padding:0;margin-top:12px"><button class="btn primary" data-act="playchamp">▶ Champion abspielen</button><div class="embed-host"></div></div>
+    <div class="card" data-uri="${esc(c.uri)}" style="margin-top:12px">${ctrlHtml(c)}<div class="embed-host"></div></div>
     <button class="btn" data-act="share">📤 Ergebnis teilen</button>
     <h2>Rangliste · ${tourney.size} Songs${tourney.format === 'swiss' ? ` · ${tourney.rounds} Vorrunden${tourney.cut ? ' + Top ' + tourney.cut : ''}` : ''}</h2>
     <div class="panel" style="padding:6px 14px"><ul class="list">${r.map(e => `
       <li><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.info ? '<br>' + esc(e.info) : ''}</div></div>
       ${e.t.id.startsWith('demo') ? '' : `<a href="https://open.spotify.com/track/${esc(e.t.id)}" target="_blank" rel="noopener" aria-label="In Spotify öffnen">↗</a>`}</li>`).join('')}</ul></div>
     <button class="btn primary" data-act="new" style="margin-top:8px">⚔️ Neues Battle</button>`;
+  updatePlaying(); updateProgress();
 }
 
 function renderSettings() {
@@ -799,14 +905,14 @@ document.addEventListener('click', async e => {
     case 'discard': if (confirm('Laufendes Battle verwerfen?')) { tourney = null; LS.del('tourney'); render(); } return;
     case 'pick': return pick(+el.dataset.side);
     case 'undo': return undo();
-    case 'play': return play(curPair(tourney)[+el.dataset.side]);
-    case 'playchamp': return play(tourney.champion);
+    case 'play': return play(trackByUri(el.dataset.uri));
+    case 'seekrel': { const t = trackByUri(el.dataset.uri); if (!t) return; const base = pb && pb.uri === t.uri ? pbPos() : (opts.player === 'embed' ? 0 : startPos(t.d)); return seekTo(t, base + (+el.dataset.d)); }
     case 'share': return share();
     case 'devices': return openDeviceSheet();
     case 'devrefresh': return renderDeviceList();
     case 'closesheet': return closeSheet();
     case 'wake': return;   // Link öffnet die Spotify-App; Rückkehr startet den Song (visibilitychange)
-    case 'useembed': { const t = pendingTrack; pendingTrack = null; opts.player = 'embed'; saveOpts(); closeSheet(); render(); if (t) playEmbed(t); return; }
+    case 'useembed': { const t = pendingTrack; pendingTrack = null; opts.player = 'embed'; saveOpts(); closeSheet(); render(); if (t) playEmbed(t, pendingPos); return; }
     case 'pickdev': {
       const d = devices.find(x => x.id === el.dataset.id);
       if (d) { LS.set('device', { id: d.id, name: d.name }); toast(`${devIcon(d.type)} Wiedergabe auf „${d.name}“`); }
@@ -826,8 +932,15 @@ document.addEventListener('click', async e => {
       return;
   }
 });
+document.addEventListener('input', e => {
+  const el = e.target; if (!el.classList.contains('seek')) return;
+  dragging = el.dataset.uri;
+  const c = el.closest('.card'); c.querySelector('.cur').textContent = fmtTime(+el.value);
+  el.style.setProperty('--p', (+el.max ? el.value / el.max * 100 : 0) + '%');
+});
 document.addEventListener('change', e => {
   const el = e.target;
+  if (el.classList.contains('seek')) { dragging = null; return seekTo(trackByUri(el.dataset.uri), +el.value); }
   if (el.dataset.act === 'year') { opts.year = el.value; saveOpts(); render(); }
   if (el.dataset.act === 'autoplay') { opts.autoplay = el.checked; saveOpts(); }
 });
