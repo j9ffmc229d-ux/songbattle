@@ -99,6 +99,8 @@ input.seek::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;
 .list .tx .s{font-size:13px;color:var(--muted)}
 .list a{text-decoration:none;font-size:18px;padding:6px}
 .rowplay{width:38px;height:38px;border-radius:50%;border:0;background:var(--card2);color:var(--text);flex:none;font-size:14px;cursor:pointer}
+li.tsoff>.rk,li.tsoff>.tx,li.tsoff>.ph,li.tsoff>img{opacity:.4;filter:grayscale(1)}
+li.tsoff .tx b,li.tsoff .tx .s{text-decoration:line-through;text-decoration-thickness:2px}
 .rowplay.on{background:var(--accent);color:#fff}
 .list li.now{background:linear-gradient(90deg,rgba(139,108,255,.16),transparent);border-radius:10px}
 .mini{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 8px);width:min(calc(100% - 16px),544px);z-index:30;box-shadow:0 10px 40px rgba(0,0,0,.6);border:1px solid var(--line)!important}
@@ -1032,7 +1034,7 @@ function tasteRows() {
   return list.map(e => {
     const off = !!no[e.t.id], w = songWeight(e, n, {});
     const inf = off ? 'ausgeschlossen' : `Einfluss ${w >= 0 ? '+' : '−'}${Math.abs(w).toFixed(2)}`;
-    return `<li data-act="tstoggle" data-id="${esc(e.t.id)}" style="cursor:pointer;${off ? 'opacity:.55' : ''}"><span style="font-size:22px;flex:none">${off ? '🚫' : '⬜️'}</span><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)} · ${inf}</div></div>
+    return `<li data-act="tstoggle" data-id="${esc(e.t.id)}" class="${off ? 'tsoff' : ''}" style="cursor:pointer"><span style="font-size:22px;flex:none">${off ? '🚫' : '⬜️'}</span><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)} · ${inf}</div></div>
       <button class="rowplay" data-act="rowplay" data-uri="${esc(e.t.uri)}" aria-label="Vorschau abspielen">▶</button></li>`;
   }).join('');
 }
