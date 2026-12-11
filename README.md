@@ -70,6 +70,10 @@ Im Ergebnis tippst du auf **🧹 Schwache Songs aus Lieblingssongs entfernen**. 
 
 Jeden Song kannst du einzeln an- oder abwählen. Beim ersten Mal fragt Spotify noch einmal nach der Erlaubnis, deine Lieblingssongs zu ändern. Deine Ergebnisse bleiben dabei erhalten. Unter **„Zuletzt entfernt“** kannst du alles wiederherstellen. Nur das ursprüngliche Hinzufüge-Datum geht dabei verloren.
 
+## Wie die Rangliste gewichtet
+
+Im Schweizer System zählt nicht nur die Bilanz. Jeder Song bekommt eine **Wertung** (Bradley-Terry, ähnlich wie Elo). Wie stark ein Gegner ist, fließt stufenlos ein: Eine Niederlage gegen einen Top-Song kostet wenig, eine gegen einen schwachen Song viel. Bei einem Sieg ist es umgekehrt. Bei jedem Song siehst du seine Gegner mit deren Platz (✓ gewonnen, ✗ verloren). Wer welches Duell gewonnen hat, wird ab jetzt gespeichert. Bei älteren Ergebnissen wird es aus den Bilanzen abgeleitet (markiert mit *).
+
 ## Häufige Probleme
 
 | Meldung | Lösung |

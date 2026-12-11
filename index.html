@@ -562,10 +562,87 @@ function swissPair(t) {
   }
   t.pairs = shuffle(pairs); t.idx = 0;
 }
+// ---------- Stärke-Wertung (Bradley-Terry, wie Elo) ----------
+// Jeder Song bekommt eine Stärke. Ein Sieg gegen einen starken Song bringt viel, eine Niederlage gegen
+// einen starken Song kostet wenig – stufenlos nach der Stärke des Gegners. Jeder Song hat zusätzlich
+// einen „virtuellen“ Sieg und eine Niederlage gegen einen Durchschnitts-Song, damit Ergebnisse aus
+// wenigen Duellen nicht übertrieben werden.
+function btFit(ids, games, iters = 150) {
+  const r = {}, adj = {}; ids.forEach(i => { r[i] = 1; adj[i] = []; });
+  for (const g of games) { if (!(g.a in r) || !(g.b in r)) continue; adj[g.a].push([g.b, g.x]); adj[g.b].push([g.a, 1 - g.x]); }
+  for (let it = 0; it < iters; it++) {
+    const nr = {};
+    for (const i of ids) {
+      let W = 1, D = 2 / (r[i] + 1);
+      for (const [j, x] of adj[i]) { W += x; D += 1 / (r[i] + r[j]); }
+      nr[i] = W / D;
+    }
+    const gm = Math.exp(ids.reduce((s, i) => s + Math.log(nr[i]), 0) / ids.length);
+    ids.forEach(i => r[i] = nr[i] / gm);
+  }
+  return r;
+}
+const ratingCache = new WeakMap();
+function ratingsOf(T) {
+  const key = (T.duels ? T.duels.length : 0) + ':' + (T.played || 0);
+  const c = ratingCache.get(T); if (c && c.key === key) return c.val;
+  const P = T.players || {}, ids = Object.keys(P);
+  let games, estimated = false;
+  if (T.duels) games = T.duels.map(([w, l]) => ({ a: w, b: l, x: 1 }));
+  else if (T.format === 'rr') games = ids.flatMap(id => P[id].beat.map(o => ({ a: id, b: o, x: 1 })));
+  else {
+    // Ältere Ergebnisse: bekannt ist, wer gegen wen gespielt hat und wie viele Siege jeder hatte,
+    // aber nicht, welches Duell wer gewonnen hat. Das wird geschätzt (passend zu den Bilanzen).
+    estimated = true;
+    const seen = {}; games = [];
+    for (const a of ids) for (const b of P[a].opp) { const k = a < b ? a + '|' + b : b + '|' + a; seen[k] = (seen[k] || 0) + 1; }
+    for (const k in seen) { const [a, b] = k.split('|'); for (let n = 0; n < seen[k] / 2; n++) games.push({ a, b, x: .5 }); }
+    const target = id => Math.max(0, P[id].w - (P[id].bye || 0));
+    const mine = {}; ids.forEach(i => mine[i] = []);
+    games.forEach((g, gi) => { g.k = null; mine[g.a].push(gi); mine[g.b].push(gi); });
+    const winsOf = (i, gi) => games[gi].a === i ? games[gi].k : 1 - games[gi].k;   // 1 = i hat gewonnen
+    // 1) Sicher Bekanntes ableiten: hat ein Song keine (weiteren) Siege oder nur Siege, stehen seine Duelle fest
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const i of ids) {
+        const unk = mine[i].filter(gi => games[gi].k == null); if (!unk.length) continue;
+        const rem = target(i) - mine[i].filter(gi => games[gi].k != null).reduce((s, gi) => s + winsOf(i, gi), 0);
+        if (rem <= 0 || rem >= unk.length) {
+          const iw = rem > 0 ? 1 : 0;
+          unk.forEach(gi => games[gi].k = games[gi].a === i ? iw : 1 - iw); changed = true;
+        }
+      }
+    }
+    // 2) Rest schätzen: Wahrscheinlichkeiten passend zur Stärke, aber so, dass jede Bilanz exakt aufgeht
+    const c = {}; ids.forEach(i => c[i] = 0);
+    const sig = z => 1 / (1 + Math.exp(-z));
+    games.forEach(g => g.x = g.k != null ? g.k : .5);
+    let r = btFit(ids, games, 60);
+    for (let outer = 0; outer < 8; outer++) {
+      const L = {}; ids.forEach(i => L[i] = Math.log(r[i]));
+      for (let pass = 0; pass < 40; pass++) for (const i of ids) {
+        const unk = mine[i].filter(gi => games[gi].k == null); if (!unk.length) continue;
+        const rem = target(i) - mine[i].filter(gi => games[gi].k != null).reduce((s, gi) => s + winsOf(i, gi), 0);
+        let f = -rem, d = 0;
+        for (const gi of unk) { const o = games[gi].a === i ? games[gi].b : games[gi].a; const q = sig(L[i] - L[o] + c[i] - c[o]); f += q; d += q * (1 - q); }
+        c[i] -= f / Math.max(d, 1e-6);
+      }
+      games.forEach(g => { if (g.k == null) g.x = sig(L[g.a] - L[g.b] + c[g.a] - c[g.b]); });
+      r = btFit(ids, games, 60);
+    }
+  }
+  const r = btFit(ids, games);
+  const val = { elo: {}, games, estimated, res: {} };
+  for (const g of games) if (g.x === 1 || g.x === 0) { const w = g.x ? g.a : g.b, l = g.x ? g.b : g.a; (val.res[w] = val.res[w] || []).push([l, 1]); (val.res[l] = val.res[l] || []).push([w, 0]); }
+  ids.forEach(i => val.elo[i] = Math.round(1500 + 173.72 * Math.log(r[i])));
+  ratingCache.set(T, { key, val });
+  return val;
+}
 const buchholz = (t, id) => t.players[id].opp.reduce((s, o) => s + t.players[o].pts, 0);
 function swissStandings(t) {
-  return Object.keys(t.players).map(id => ({ id, pts: t.players[id].pts, bh: buchholz(t, id), r: t.players[id].rnd }))
-    .sort((a, b) => b.pts - a.pts || b.bh - a.bh || a.r - b.r);
+  const E = ratingsOf(t).elo;
+  return Object.keys(t.players).map(id => ({ id, pts: t.players[id].pts, bh: buchholz(t, id), r: t.players[id].rnd, elo: E[id] }))
+    .sort((a, b) => b.elo - a.elo || b.pts - a.pts || b.bh - a.bh || a.r - b.r);
 }
 // Setzliste für den Turnierbaum: 1–32, 16–17, 8–25 … (die Besten treffen sich erst spät)
 function bracketOrder(n) {
@@ -623,6 +700,7 @@ function pick(side) {
   document.querySelectorAll('.card').forEach((c, i) => c.classList.add(i === side ? 'win' : 'lose'));
   document.querySelectorAll('.win-btn').forEach(b => b.disabled = true);
   undoStack.push(JSON.stringify(t));
+  (t.duels = t.duels || []).push([w.id, l.id]);   // jedes Duell: [Sieger, Verlierer]
   if (t.format !== 'ko') t.played++;
   if (t.format === 'rr') {
     const W = t.players[w.id], L = t.players[l.id];
@@ -763,18 +841,29 @@ function rankCore(t) {
   if (t.cut) {
     const P = t.players;
     res.push({ t: t.champion, place: 1, info: `Vorrunde ${rec(P[t.champion.id])}` });
-    t.out.slice().sort((x, y) => x.place - y.place || pos[x.t.id] - pos[y.t.id])
+    t.out.slice().sort((x, y) => x.place - y.place || pos[x.t.id] - pos[y.t.id])   // gleiche Runde raus → nach Wertung
       .forEach(o => res.push({ t: o.t, place: o.place, info: `${o.rn} · Vorrunde ${rec(P[o.t.id])}` }));
     koIds = new Set(res.map(e => e.t.id));
   }
-  // restliche Plätze nach Vorrunden-Wertung; gleiche Punkte + gleiche Buchholz = gleicher Platz
+  // restliche Plätze nach Stärke-Wertung (berücksichtigt, wie stark die Gegner waren)
   let prev = null, place = 0;
-  st.filter(x => !koIds.has(x.id)).forEach((x, i) => {
+  st.filter(x => !koIds.has(x.id)).forEach(x => {
     const rank = res.length + 1;
-    if (!prev || x.pts !== prev.pts || x.bh !== prev.bh) place = rank;
+    if (!prev || x.elo !== prev.elo) place = rank;
     prev = x;
     const p = t.players[x.id];
-    res.push({ t: p.t, place, info: `${t.parent ? 'Verfeinerung' : 'Vorrunde'} ${rec(p)} · Buchholz ${x.bh}${p.prev ? ` · vorher ${p.prev}.` : ''}` });
+    res.push({ t: p.t, place, info: `${t.parent ? 'Verfeinerung' : 'Vorrunde'} ${rec(p)}${p.prev ? ` · vorher ${p.prev}.` : ''}` });
+  });
+  // Wertung + Gegner (mit deren Platz) anhängen
+  const R = ratingsOf(t), placeOf = {}; res.forEach(e => placeOf[e.t.id] = e.place);
+  res.forEach(e => {
+    const id = e.t.id, p = t.players[id]; if (!p) return;
+    let opp;
+    if (t.duels) opp = t.duels.filter(d => d[0] === id || d[1] === id).map(d => (d[0] === id ? '✓' : '✗') + (placeOf[d[0] === id ? d[1] : d[0]] || '?'));
+    else { const kn = (R.res[id] || []).slice(); opp = p.opp.map(o => { const k = kn.findIndex(x => x[0] === o); if (k < 0) return '·' + placeOf[o]; const m = kn.splice(k, 1)[0][1] ? '✓' : '✗'; return m + placeOf[o]; }); }
+    e.info += ` · Wertung ${R.elo[id]}${R.estimated ? '*' : ''}
+Gegner (Platz): ${opp.join(' ')}`;
+    e.elo = R.elo[id];
   });
   return res;
 }
@@ -834,7 +923,7 @@ function renderCleanup() {
     <div class="panel row" style="margin-top:12px"><div><b>${sel.length} Songs ausgewählt</b><div class="small muted">${firstPlace ? 'ab Platz ' + firstPlace : 'keiner'}</div></div></div>
     <div class="panel" style="padding:6px 14px"><ul class="list">${visible.map(({ e, l }) => {
       const id = e.t.id, on = cl.sel.has(id), gone = !inLib.has(id);
-      return `<li data-act="cltoggle" data-id="${esc(id)}" style="cursor:pointer;${gone ? 'opacity:.4' : ''}"><span class="rk">${e.place}.</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${l != null ? ` · ${l}× verloren` : ''}${gone ? ' · schon entfernt' : ''}</div></div><span style="font-size:22px">${gone ? '–' : on ? '☑️' : '⬜️'}</span></li>`;
+      return `<li data-act="cltoggle" data-id="${esc(id)}" style="cursor:pointer;${gone ? 'opacity:.4' : ''}"><span class="rk">${e.place}.</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${l != null ? ` · ${l}× verloren` : ''}${e.elo ? ` · Wertung ${e.elo}` : ''}${gone ? ' · schon entfernt' : ''}${e.info && e.info.includes('\n') ? '<br>' + esc(e.info.split('\n')[1]) : ''}</div></div><span style="font-size:22px">${gone ? '–' : on ? '☑️' : '⬜️'}</span></li>`;
     }).join('')}</ul></div>
     <button class="btn" data-act="clremove" style="background:var(--bad);color:#fff" ${sel.length ? '' : 'disabled'}>🗑 ${sel.length} Songs aus Lieblingssongs entfernen</button>
     ${removed.length ? `<h2>Zuletzt entfernt</h2><div class="panel" style="padding:6px 14px"><ul class="list">${removed.map((x, i) => `
@@ -1048,8 +1137,9 @@ function renderResult() {
     <button class="btn" data-act="share">📤 Ergebnis teilen</button>
     <button class="btn ghost" data-act="cleanup">🧹 Schwache Songs aus Lieblingssongs entfernen</button>
     <h2>Rangliste · ${r.length} Songs${fmtInfo}</h2>
+    ${T.players && T.format === 'swiss' ? `<div class="hint" style="margin-bottom:8px">Die <b>Wertung</b> berücksichtigt, wie stark die Gegner waren: Eine Niederlage gegen einen Top-Song kostet wenig, ein Sieg gegen ihn bringt viel. Gegner: ✓ gewonnen, ✗ verloren, Zahl = deren Platz.${ratingsOf(T).estimated ? ' <b>*</b> Bei diesem älteren Ergebnis wurde nicht gespeichert, wer welches Duell gewann. ✓/✗ sind aus den Bilanzen sicher abgeleitet, „·“ ist offen und wird geschätzt.' : ''}</div>` : ''}
     <div class="panel" style="padding:6px 14px"><ul class="list">${r.map((e, i) => `
-      <li${T.parent && e.place === T.parent.k + 1 && r[i - 1] && r[i - 1].place <= T.parent.k ? ' style="border-top:2px dashed var(--gold)"' : ''}><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.info ? '<br>' + esc(e.info) : ''}</div></div>
+      <li${T.parent && e.place === T.parent.k + 1 && r[i - 1] && r[i - 1].place <= T.parent.k ? ' style="border-top:2px dashed var(--gold)"' : ''}><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.info ? '<br>' + esc(e.info).replace(/\n/g, '<br>') : ''}</div></div>
       ${e.t.id.startsWith('demo') ? '' : `<a href="https://open.spotify.com/track/${esc(e.t.id)}" target="_blank" rel="noopener" aria-label="In Spotify öffnen">↗</a>`}</li>`).join('')}</ul></div>
     <button class="btn" data-act="home" style="margin-top:8px">⚔️ Zum Start / neues Battle</button>`;
   updatePlaying(); updateProgress();
