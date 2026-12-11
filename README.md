@@ -61,6 +61,15 @@ Nach jedem Battle tippst du im Ergebnis auf **🎯 Top-Songs genauer ranken**. D
 
 Die Plätze dahinter werden aus dem vorherigen Battle übernommen. **Jedes fertige Battle bleibt unter „Gespeicherte Ergebnisse“ erhalten.** Es geht also nichts verloren, und du kannst jedes Ergebnis erneut verfeinern.
 
+## 6. Schwache Songs aus den Lieblingssongs entfernen
+
+Im Ergebnis tippst du auf **🧹 Schwache Songs aus Lieblingssongs entfernen**. Dort wählst du die Songs aus:
+
+- **nach Niederlagen** (z. B. „mindestens 4× verloren“) oder
+- **ab einem Platz**.
+
+Jeden Song kannst du einzeln an- oder abwählen. Beim ersten Mal fragt Spotify noch einmal nach der Erlaubnis, deine Lieblingssongs zu ändern. Deine Ergebnisse bleiben dabei erhalten. Unter **„Zuletzt entfernt“** kannst du alles wiederherstellen. Nur das ursprüngliche Hinzufüge-Datum geht dabei verloren.
+
 ## Häufige Probleme
 
 | Meldung | Lösung |

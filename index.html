@@ -133,7 +133,7 @@ a.btn{text-decoration:none;color:inherit}
 const AUTH_URL = 'https://accounts.spotify.com/authorize';
 const TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const API = 'https://api.spotify.com/v1';
-const SCOPES = 'user-library-read user-read-playback-state user-modify-playback-state';
+const SCOPES = 'user-library-read user-library-modify user-read-playback-state user-modify-playback-state';
 const REDIRECT = location.origin + location.pathname;
 // Client ID der Spotify-App „Songbattle“ (bei PKCE-Login kein Geheimnis). In den Einstellungen änderbar.
 const DEFAULT_CLIENT_ID = '566ec2e1e0c5419bbf9c16c882e1cf63';
@@ -179,7 +179,7 @@ async function tokenRequest(params) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(j.error_description || j.error || 'Token-Fehler'); e.auth = true; throw e; }
   const old = LS.get('token', {}) || {};
-  const tok = { access: j.access_token, refresh: j.refresh_token || old.refresh, exp: Date.now() + j.expires_in * 1000 };
+  const tok = { access: j.access_token, refresh: j.refresh_token || old.refresh, exp: Date.now() + j.expires_in * 1000, scope: j.scope || old.scope || '' };
   LS.set('token', tok);
   return tok;
 }
@@ -194,8 +194,11 @@ async function handleCallback() {
     demo = false; LS.set('demo', false);
   } catch (e) { toast('Anmeldung fehlgeschlagen: ' + e.message); }
   LS.del('pkce_state'); LS.del('pkce_verifier');
+  const after = LS.get('afterLogin', null); LS.del('afterLogin');
+  if (after && after.cleanup) { const x = LS.get('results', []).find(r => r.startedAt === after.cleanup); if (x) { openCleanup(x); return true; } }
 }
 const loggedIn = () => !!(LS.get('token', null) || {}).refresh;
+const canModify = () => demo || /user-library-modify/.test((LS.get('token', null) || {}).scope || '');
 async function getToken() {
   let t = LS.get('token', null);
   if (!t || !t.refresh) { const e = new Error('Nicht angemeldet'); e.auth = true; throw e; }
@@ -786,6 +789,106 @@ async function share() {
   } catch { }
 }
 
+// ---------- Aufräumen: schwache Songs aus den Lieblingssongs entfernen ----------
+let cl = null;   // { T, mode: 'loss'|'place', min, place, sel: Set }
+function lossMap(T) {
+  const m = {};
+  if (T.parent) {
+    const par = LS.get('results', []).find(r => r.startedAt === T.parent.startedAt);
+    if (par) Object.assign(m, lossMap(par));
+  }
+  if (T.players) for (const id in T.players) m[id] = (T.parent && m[id] != null ? m[id] : 0) + T.players[id].l;
+  for (const o of T.out || []) if (o.t) m[o.t.id] = (m[o.t.id] || 0) + 1;
+  return m;
+}
+function clEntries() {
+  const r = ranking(cl.T), L = lossMap(cl.T);
+  return r.map(e => ({ e, l: L[e.t.id] }));
+}
+function clApply() {
+  const all = clEntries();
+  cl.sel = new Set(all.filter(x => cl.mode === 'loss' ? x.l >= cl.min : x.e.place >= cl.place).map(x => x.e.t.id));
+}
+function openCleanup(T) {
+  const L = lossMap(T), vals = Object.values(L), maxL = vals.length ? Math.max(...vals) : 0;
+  const hasLoss = T.format !== 'ko' && maxL >= 2;
+  const n = ranking(T).length;
+  cl = { T, mode: hasLoss ? 'loss' : 'place', min: Math.max(1, Math.min(4, maxL)), place: Math.max(2, n - 19), maxL, hasLoss };
+  clApply();
+  shown = tourney && tourney.startedAt === T.startedAt ? null : T; view = 'cleanup'; render();
+}
+function renderCleanup() {
+  const all = clEntries(), inLib = new Set(((library && library.tracks) || []).map(t => t.id));
+  const crit = x => cl.mode === 'loss' ? x.l >= cl.min : x.e.place >= cl.place;
+  const fi = all.findIndex(crit), visible = all.slice(fi < 0 ? Math.max(0, all.length - 8) : Math.max(0, fi - 8));
+  const sel = all.filter(x => cl.sel.has(x.e.t.id) && inLib.has(x.e.t.id));
+  const firstPlace = sel.length ? Math.min(...sel.map(x => x.e.place)) : null;
+  const removed = LS.get('removed', []);
+  app.innerHTML = `
+    <div class="top"><button class="icon-btn" data-act="clback" aria-label="Zurück">←</button><div class="logo">🧹 Aufräumen</div><span style="width:44px"></span></div>
+    <div class="panel small">Songs, die im Battle oft verloren haben, aus deinen <b>Spotify-Lieblingssongs</b> entfernen. Du kannst jeden Song einzeln an- oder abwählen.</div>
+    ${cl.hasLoss ? seg2('clmode', cl.mode, [['loss', 'Nach Niederlagen'], ['place', 'Ab Platz']]) : ''}
+    ${cl.mode === 'loss'
+      ? `<div class="label">Mindestens so oft verloren</div>${seg2('clmin', cl.min, Array.from({ length: cl.maxL }, (_, i) => [i + 1, (i + 1) + '×']))}`
+      : `<div class="label">Ab Platz (einschließlich)</div><input type="number" id="clplace" inputmode="numeric" min="1" value="${cl.place}">`}
+    <div class="panel row" style="margin-top:12px"><div><b>${sel.length} Songs ausgewählt</b><div class="small muted">${firstPlace ? 'ab Platz ' + firstPlace : 'keiner'}</div></div></div>
+    <div class="panel" style="padding:6px 14px"><ul class="list">${visible.map(({ e, l }) => {
+      const id = e.t.id, on = cl.sel.has(id), gone = !inLib.has(id);
+      return `<li data-act="cltoggle" data-id="${esc(id)}" style="cursor:pointer;${gone ? 'opacity:.4' : ''}"><span class="rk">${e.place}.</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${l != null ? ` · ${l}× verloren` : ''}${gone ? ' · schon entfernt' : ''}</div></div><span style="font-size:22px">${gone ? '–' : on ? '☑️' : '⬜️'}</span></li>`;
+    }).join('')}</ul></div>
+    <button class="btn" data-act="clremove" style="background:var(--bad);color:#fff" ${sel.length ? '' : 'disabled'}>🗑 ${sel.length} Songs aus Lieblingssongs entfernen</button>
+    ${removed.length ? `<h2>Zuletzt entfernt</h2><div class="panel" style="padding:6px 14px"><ul class="list">${removed.map((x, i) => `
+      <li><div class="tx"><div><b>${x.tracks.length} Songs</b> · ${fmtDate(x.at)}</div><div class="s">${esc(x.tracks.slice(0, 3).map(t => t.n).join(', '))}${x.tracks.length > 3 ? ' …' : ''}</div></div><button class="chip" data-act="clrestore" data-i="${i}">↩ Wiederherstellen</button></li>`).join('')}</ul></div>` : ''}`;
+}
+const seg2 = (act, cur, items) => `<div class="seg">${items.map(([v, l]) => `<button class="${String(cur) === String(v) ? 'on' : ''}" data-act="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
+// Spotify: erst /me/tracks (ids), sonst neuer Endpunkt /me/library (uris)
+async function libraryChange(method, tracks) {
+  for (let i = 0; i < tracks.length; i += 40) {
+    const chunk = tracks.slice(i, i + 40);
+    if (demo) { await sleep(150); continue; }
+    try { await api('/me/tracks', { method, body: { ids: chunk.map(t => t.id) } }); }
+    catch (e) {
+      if (e.status === 401 || (e.status === 403 && /scope/i.test(e.message))) throw e;
+      await api('/me/library?uris=' + encodeURIComponent(chunk.map(t => t.uri).join(',')), { method });
+    }
+  }
+}
+function needScope() {
+  if (canModify()) return false;
+  if (confirm('Zum Entfernen braucht Songbattle einmalig die Erlaubnis, deine Lieblingssongs zu ändern. Jetzt bei Spotify neu anmelden? Deine Ergebnisse bleiben erhalten.')) {
+    LS.set('afterLogin', { cleanup: cl.T.startedAt }); archiveResult(cl.T); login();
+  }
+  return true;
+}
+async function clRemove() {
+  const inLib = new Set(((library && library.tracks) || []).map(t => t.id));
+  const tracks = clEntries().filter(x => cl.sel.has(x.e.t.id) && inLib.has(x.e.t.id)).map(x => x.e.t);
+  if (!tracks.length || needScope()) return;
+  if (!confirm(`${tracks.length} Songs aus deinen Spotify-Lieblingssongs entfernen?\n\nDie Songs selbst bleiben bei Spotify. Über „Wiederherstellen“ kannst du sie wieder hinzufügen – das ursprüngliche Hinzufüge-Datum geht dabei aber verloren.`)) return;
+  view = 'loading'; render(`${tracks.length} Songs werden entfernt …`);
+  try {
+    await libraryChange('DELETE', tracks);
+    const rm = LS.get('removed', []); rm.unshift({ at: Date.now(), tracks }); LS.set('removed', rm.slice(0, 10));
+    const ids = new Set(tracks.map(t => t.id));
+    library.tracks = library.tracks.filter(t => !ids.has(t.id)); LS.set('library', library);
+    toast(`${tracks.length} Songs entfernt – du hast jetzt ${library.tracks.length} Lieblingssongs`);
+  } catch (e) { if (e.status === 403) { LS.set('token', Object.assign(LS.get('token', {}), { scope: '' })); } errToast(e); }
+  view = 'cleanup'; render();
+}
+async function clRestore(i) {
+  const rm = LS.get('removed', []), x = rm[i]; if (!x || needScope()) return;
+  if (!confirm(`${x.tracks.length} Songs wieder zu deinen Lieblingssongs hinzufügen?`)) return;
+  view = 'loading'; render('Songs werden wiederhergestellt …');
+  try {
+    await libraryChange('PUT', x.tracks);
+    rm.splice(i, 1); LS.set('removed', rm);
+    const have = new Set(library.tracks.map(t => t.id));
+    library.tracks.push(...x.tracks.filter(t => !have.has(t.id))); LS.set('library', library);
+    toast(`${x.tracks.length} Songs wiederhergestellt`);
+  } catch (e) { errToast(e); }
+  view = 'cleanup'; render();
+}
+
 // ---------- UI-Helfer ----------
 let toastTimer;
 function toast(msg) {
@@ -818,6 +921,7 @@ function render(msg) {
     return;
   }
   if (view === 'settings') return renderSettings();
+  if (view === 'cleanup' && cl) return renderCleanup();
   if (view === 'battle' && tourney && !tourney.done) return renderBattle();
   if (view === 'result' && (shown || (tourney && tourney.done))) return renderResult();
   if (!loggedIn() && !demo) return renderWelcome();
@@ -942,6 +1046,7 @@ function renderResult() {
     <div class="card" data-uri="${esc(c.uri)}" style="margin-top:12px">${ctrlHtml(c)}<div class="embed-host"></div></div>
     <button class="btn primary" data-act="refinesheet">🎯 Top-Songs genauer ranken</button>
     <button class="btn" data-act="share">📤 Ergebnis teilen</button>
+    <button class="btn ghost" data-act="cleanup">🧹 Schwache Songs aus Lieblingssongs entfernen</button>
     <h2>Rangliste · ${r.length} Songs${fmtInfo}</h2>
     <div class="panel" style="padding:6px 14px"><ul class="list">${r.map((e, i) => `
       <li${T.parent && e.place === T.parent.k + 1 && r[i - 1] && r[i - 1].place <= T.parent.k ? ' style="border-top:2px dashed var(--gold)"' : ''}><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.info ? '<br>' + esc(e.info) : ''}</div></div>
@@ -1002,6 +1107,13 @@ document.addEventListener('click', async e => {
     case 'seekrel': { const t = trackByUri(el.dataset.uri); if (!t) return; const base = pb && pb.uri === t.uri ? pbPos() : (opts.player === 'embed' ? 0 : startPos(t.d)); return seekTo(t, base + (+el.dataset.d)); }
     case 'share': return share();
     case 'refinesheet': return openRefineSheet();
+    case 'cleanup': { const T = shown || tourney; if (T && T.done) { archiveResult(T); openCleanup(T); } return; }
+    case 'clback': view = 'result'; return render();
+    case 'clmode': cl.mode = el.dataset.v; clApply(); return render();
+    case 'clmin': cl.min = +el.dataset.v; clApply(); return render();
+    case 'cltoggle': { const id = el.dataset.id; if (!((library && library.tracks) || []).some(t => t.id === id)) return; cl.sel.has(id) ? cl.sel.delete(id) : cl.sel.add(id); return render(); }
+    case 'clremove': return clRemove();
+    case 'clrestore': return clRestore(+el.dataset.i);
     case 'refine': closeSheet(); return startRefine(+el.dataset.k, el.dataset.f);
     case 'showresult': { const x = LS.get('results', [])[+el.dataset.i]; if (!x) return; shown = x; stopPlayback(); view = 'result'; return render(); }
     case 'devices': return openDeviceSheet();
@@ -1039,11 +1151,12 @@ document.addEventListener('change', e => {
   if (el.classList.contains('seek')) { dragging = null; return seekTo(trackByUri(el.dataset.uri), +el.value); }
   if (el.dataset.act === 'year') { opts.year = el.value; saveOpts(); render(); }
   if (el.dataset.act === 'autoplay') { opts.autoplay = el.checked; saveOpts(); }
+  if (el.id === 'clplace' && cl) { cl.place = Math.max(1, Math.round(+el.value) || 1); clApply(); render(); }
 });
 
 // ---------- Start ----------
 (async () => {
-  await handleCallback();
+  if (await handleCallback() === true) return;
   if (loggedIn() && !library && !demo) return refreshLibrary();
   if (tourney && !tourney.done) view = 'battle';
   render();
