@@ -74,6 +74,10 @@ Jeden Song kannst du einzeln an- oder abwählen. Beim ersten Mal fragt Spotify n
 
 Im Schweizer System zählt nicht nur die Bilanz. Jeder Song bekommt eine **Wertung** (Bradley-Terry, ähnlich wie Elo). Wie stark ein Gegner ist, fließt stufenlos ein: Eine Niederlage gegen einen Top-Song kostet wenig, eine gegen einen schwachen Song viel. Bei einem Sieg ist es umgekehrt. Bei jedem Song siehst du seine Gegner mit deren Platz (✓ gewonnen, ✗ verloren). Wer welches Duell gewonnen hat, wird ab jetzt gespeichert. Bei älteren Ergebnissen wird es aus den Bilanzen abgeleitet (markiert mit *).
 
+## Vorschau in der Rangliste
+
+In der Rangliste am Ende hat jeder Song einen **▶**-Knopf. Tippst du darauf, erscheint unten ein Mini-Player mit Play/Pause, ±15 Sekunden und Spulleiste. Mit ✕ schließt du ihn.
+
 ## Häufige Probleme
 
 | Meldung | Lösung |

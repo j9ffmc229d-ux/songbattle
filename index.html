@@ -98,6 +98,16 @@ input.seek::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;
 .rec{font-size:13px;color:var(--gold);margin-top:6px;font-weight:600}
 .list .tx .s{font-size:13px;color:var(--muted)}
 .list a{text-decoration:none;font-size:18px;padding:6px}
+.rowplay{width:38px;height:38px;border-radius:50%;border:0;background:var(--card2);color:var(--text);flex:none;font-size:14px;cursor:pointer}
+.rowplay.on{background:var(--accent);color:#fff}
+.list li.now{background:linear-gradient(90deg,rgba(139,108,255,.16),transparent);border-radius:10px}
+.mini{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 8px);width:min(calc(100% - 16px),544px);z-index:30;box-shadow:0 10px 40px rgba(0,0,0,.6);border:1px solid var(--line)!important}
+.mini .mh{display:flex;align-items:center;gap:10px}
+.mini .mh img,.mini .mh .ph{width:40px;height:40px;border-radius:8px;object-fit:cover;flex:none;background:var(--card2);display:grid;place-items:center}
+.mini .mh .tx{flex:1;min-width:0}.mini .mh .tx div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini .x{background:none;border:0;color:var(--muted);font-size:20px;padding:4px 8px;cursor:pointer}
+.mini-space{height:170px;flex:none}
+body:has(.mini) .toast{bottom:calc(env(safe-area-inset-bottom) + 190px)}
 .champ{text-align:center;padding:10px 0 4px}
 .champ .crown{font-size:44px}
 .champ img,.champ .ph{width:min(62vw,240px);aspect-ratio:1;border-radius:20px;object-fit:cover;box-shadow:0 20px 60px rgba(139,108,255,.35);margin:6px auto 14px;display:grid;place-items:center;font-size:70px;background:var(--card2)}
@@ -448,6 +458,11 @@ function updatePlaying() {
     c.classList.toggle('loaded', !!cur);
     c.querySelectorAll('.pbtn, .cbtn.play').forEach(b => b.textContent = on ? '❚❚' : '▶');
   });
+  document.querySelectorAll('.rowplay').forEach(b => {
+    const cur = pb && pb.uri === b.dataset.uri, on = cur && !pb.paused;
+    b.textContent = on ? '❚❚' : '▶'; b.classList.toggle('on', !!cur);
+    b.closest('li').classList.toggle('now', !!cur);
+  });
 }
 function updateProgress() {
   document.querySelectorAll('.card[data-uri]').forEach(c => {
@@ -474,7 +489,8 @@ const ctrlHtml = tr => `
     </div>
   </div>`;
 function trackByUri(uri) {
-  if (view === 'result' && shown) return shown.champion && shown.champion.uri === uri ? shown.champion : null;
+  if (view === 'result' || view === 'cleanup') { const T = view === 'cleanup' && cl ? cl.T : shown || tourney; const e = T && T.done && ranking(T).find(x => x.t.uri === uri); if (e) return e.t; }
+  if (view === 'result' && shown) return null;
   if (!tourney) return null;
   const list = (tourney.done ? [] : curPair(tourney)).concat(tourney.champion || []);
   return list.find(t => t && t.uri === uri) || null;
@@ -1120,6 +1136,18 @@ function renderBattle() {
   refreshChipSoon();
 }
 
+let miniTrack = null;   // Song aus der Rangliste, der im Mini-Player unten läuft
+const miniHtml = tr => `<div class="card mini" data-uri="${esc(tr.uri)}">
+    <div class="mh">${cover(tr)}<div class="tx"><div><b>${esc(tr.n)}</b></div><div class="small muted">${esc(tr.a)}</div></div><button class="x" data-act="closemini" aria-label="Schließen">✕</button></div>
+    ${ctrlHtml(tr)}<div class="embed-host"></div></div>`;
+function setMini(tr) {
+  const T = shown || tourney;
+  document.querySelectorAll('.mini, .mini-space').forEach(x => x.remove());
+  miniTrack = tr && T && T.champion && tr.uri !== T.champion.uri ? tr : null;
+  if (!miniTrack) return;
+  app.insertAdjacentHTML('beforeend', '<div class="mini-space"></div>' + miniHtml(miniTrack));
+  updatePlaying(); updateProgress();
+}
 function renderResult() {
   const T = shown || tourney, r = ranking(T), c = T.champion;
   const fmtInfo = T.format === 'rr' ? ` · Top ${T.parent.k} jeder gegen jeden` : T.parent ? ` · Top ${T.parent.k} Schweizer System` : T.format === 'swiss' ? ` · ${T.rounds} Vorrunden${T.cut ? ' + Top ' + T.cut : ''}` : '';
@@ -1140,8 +1168,10 @@ function renderResult() {
     ${T.players && T.format === 'swiss' ? `<div class="hint" style="margin-bottom:8px">Die <b>Wertung</b> berücksichtigt, wie stark die Gegner waren: Eine Niederlage gegen einen Top-Song kostet wenig, ein Sieg gegen ihn bringt viel. Gegner: ✓ gewonnen, ✗ verloren, Zahl = deren Platz.${ratingsOf(T).estimated ? ' <b>*</b> Bei diesem älteren Ergebnis wurde nicht gespeichert, wer welches Duell gewann. ✓/✗ sind aus den Bilanzen sicher abgeleitet, „·“ ist offen und wird geschätzt.' : ''}</div>` : ''}
     <div class="panel" style="padding:6px 14px"><ul class="list">${r.map((e, i) => `
       <li${T.parent && e.place === T.parent.k + 1 && r[i - 1] && r[i - 1].place <= T.parent.k ? ' style="border-top:2px dashed var(--gold)"' : ''}><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.info ? '<br>' + esc(e.info).replace(/\n/g, '<br>') : ''}</div></div>
+      <button class="rowplay" data-act="rowplay" data-uri="${esc(e.t.uri)}" aria-label="Vorschau abspielen">▶</button>
       ${e.t.id.startsWith('demo') ? '' : `<a href="https://open.spotify.com/track/${esc(e.t.id)}" target="_blank" rel="noopener" aria-label="In Spotify öffnen">↗</a>`}</li>`).join('')}</ul></div>
     <button class="btn" data-act="home" style="margin-top:8px">⚔️ Zum Start / neues Battle</button>`;
+  if (miniTrack && pb && pb.uri === miniTrack.uri) setMini(miniTrack); else miniTrack = null;
   updatePlaying(); updateProgress();
 }
 
@@ -1194,6 +1224,12 @@ document.addEventListener('click', async e => {
     case 'pick': return pick(+el.dataset.side);
     case 'undo': return undo();
     case 'play': return play(trackByUri(el.dataset.uri));
+    case 'rowplay': {
+      const tr = trackByUri(el.dataset.uri); if (!tr) return;
+      if (!(pb && pb.uri === tr.uri)) { if (opts.player === 'embed') stopEmbed(); setMini(tr); }
+      return play(tr);
+    }
+    case 'closemini': if (opts.player === 'embed') stopPlayback(); else pause(); setMini(null); return;
     case 'seekrel': { const t = trackByUri(el.dataset.uri); if (!t) return; const base = pb && pb.uri === t.uri ? pbPos() : (opts.player === 'embed' ? 0 : startPos(t.d)); return seekTo(t, base + (+el.dataset.d)); }
     case 'share': return share();
     case 'refinesheet': return openRefineSheet();
