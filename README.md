@@ -1,0 +1,54 @@
+# Songbattle – Einrichtung
+
+Songbattle ist eine Web-App (`index.html` + `icon.png`). **Alles läuft am iPhone:** Lieblingssongs laden,
+Duelle abstimmen und die Songs abspielen. Den Mac brauchst du höchstens für die einmalige Einrichtung (Schritt 1).
+
+Die Songs kommen direkt von deinem Spotify-Konto über die Spotify-Schnittstelle. Es ist egal, ob die
+Spotify-App am Mac geöffnet ist.
+
+## 1. App online stellen (einmalig, kostenlos, z. B. GitHub Pages)
+
+Spotify verlangt für die Anmeldung eine HTTPS-Adresse.
+
+1. github.com → Konto anlegen → **New repository** `songbattle` (Public).
+2. **Add file → Upload files** → `index.html` und `icon.png` hochladen → *Commit*.
+3. **Settings → Pages** → *Deploy from a branch* → `main` / `(root)` → *Save*.
+4. Nach ca. 1 Minute: `https://<dein-github-name>.github.io/songbattle/`
+
+## 2. Spotify-Developer-App (einmalig, geht auch am iPhone)
+
+1. <https://developer.spotify.com/dashboard> → **Create app**.
+2. **Redirect URI** = genau die Adresse aus Schritt 1 inkl. `/` am Ende.
+3. **Web API** anhaken → Speichern.
+4. **Settings → User Management** → deine Spotify-E-Mail eintragen.
+5. **Client ID** kopieren.
+
+## 3. Am iPhone
+
+1. Adresse aus Schritt 1 in **Safari** öffnen → **Einrichten** → Client ID einfügen → *Speichern & anmelden*.
+2. Bei Spotify zustimmen. Alle Lieblingssongs (z. B. 169) werden geladen.
+3. **Teilen → Zum Home-Bildschirm**, dann startet Songbattle wie eine App.
+
+## 4. Spielen
+
+- **Teilnehmer: „Alle“** nimmt alle Lieblingssongs. Ist die Zahl keine Zweierpotenz (z. B. 169), gibt es zuerst eine
+  **Qualifikation**: 82 Songs spielen 41 Duelle, 87 ziehen per Freilos weiter. Ab dann geht es mit 128 Songs normal
+  im K.-o.-System weiter (168 Duelle insgesamt).
+- **Abspielen über:**
+  - **📱 Spotify-App:** ganzer Song in der Spotify-App auf dem iPhone, Songbattle bleibt dabei im Vordergrund.
+    Startpunkt wählbar (Anfang / 0:30 / 1:00 / Mitte). Braucht **Premium**.
+    iOS legt Spotify schlafen, wenn es länger nichts spielt. Dann erscheint „Spotify-App aufwecken“:
+    tippen, Spotify öffnet sich, oben links zurück zu Songbattle, und der Song startet.
+  - **▶ Im Songbattle:** Spotify-Player direkt in der Karte, ohne App-Wechsel. Ist Safari nicht bei
+    open.spotify.com angemeldet, hörst du nur eine 30-Sekunden-Vorschau.
+- Cover antippen = abspielen/pausieren · **👑 Weiter** = Gewinner · ↶ = rückgängig.
+- Ein laufendes Battle wird gespeichert und kann später fortgesetzt werden.
+
+## Häufige Probleme
+
+| Meldung | Lösung |
+|---|---|
+| „Spotify-App aufwecken“ | Wie oben beschrieben einmal Spotify öffnen und zurückkommen. |
+| „Fernsteuerung braucht Premium“ | Songbattle schaltet automatisch auf „Im Songbattle“ um. |
+| „… nicht als Nutzer eingetragen“ | E-Mail im Developer-Dashboard unter *User Management* ergänzen. |
+| `Invalid redirect URI` | Redirect URI muss exakt der Adresse in Safari entsprechen (inkl. `/`). |

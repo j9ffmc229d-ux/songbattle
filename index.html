@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Songbattle">
+<meta name="theme-color" content="#0c0c12">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
+<title>Songbattle</title>
+<style>
+:root{
+  --bg:#0c0c12; --card:#171722; --card2:#20202e; --line:#2c2c3d;
+  --text:#f3f3f7; --muted:#9a9ab0; --accent:#8b6cff; --accent2:#ff5c8a; --gold:#ffc940; --ok:#3ddc97; --bad:#ff6b6b;
+  --r:18px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+body{min-height:100dvh;overscroll-behavior:none}
+#app{max-width:560px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 20px);min-height:100dvh;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+a{color:var(--accent)}
+h1{font-size:30px;margin:6px 0 4px;letter-spacing:-.5px}
+h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:22px 0 8px;font-weight:600}
+.muted{color:var(--muted)} .small{font-size:13px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px}
+.logo{font-weight:800;font-size:20px;letter-spacing:-.3px}
+.logo span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.icon-btn{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:20px;background:var(--card)}
+.icon-btn:disabled{opacity:.3}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border-radius:999px;background:var(--card);font-size:14px;max-width:60vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip.warn{color:var(--gold)}
+.panel{background:var(--card);border-radius:var(--r);padding:16px;margin:10px 0}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:16px;border-radius:14px;font-weight:700;font-size:17px;background:var(--card2)}
+.btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff}
+.btn.ghost{background:transparent;border:1px solid var(--line)}
+.btn+.btn{margin-top:10px}
+.btn:active,.icon-btn:active,.seg button:active{transform:scale(.98)}
+.seg{display:flex;background:var(--card2);border-radius:12px;padding:4px;gap:4px}
+.seg button{flex:1;padding:10px 4px;border-radius:9px;font-size:15px;font-weight:600;color:var(--muted)}
+.seg button.on{background:var(--accent);color:#fff}
+.seg button:disabled{opacity:.3}
+select,input[type=text]{width:100%;padding:13px 12px;border-radius:12px;background:var(--card2);color:var(--text);border:1px solid var(--line);font:inherit;font-size:16px;-webkit-appearance:none;appearance:none}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0}
+.switch{position:relative;width:52px;height:32px;flex:none}
+.switch input{opacity:0;width:0;height:0}
+.switch span{position:absolute;inset:0;background:var(--card2);border-radius:999px;transition:.2s}
+.switch span:before{content:"";position:absolute;width:26px;height:26px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.switch input:checked+span{background:var(--ok)}
+.switch input:checked+span:before{transform:translateX(20px)}
+.label{font-size:14px;color:var(--muted);margin:14px 0 6px}
+.progress{height:6px;background:var(--card2);border-radius:99px;overflow:hidden;margin:8px 0 14px}
+.progress i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .3s}
+/* Battle */
+.round{text-align:center;flex:1}
+.round b{display:block;font-size:18px}
+.round span{font-size:13px;color:var(--muted)}
+.arena{flex:1;display:flex;flex-direction:column;justify-content:center;gap:4px}
+.card{background:var(--card);border-radius:22px;padding:12px;display:flex;flex-direction:column;gap:12px;border:2px solid transparent;transition:transform .2s,border-color .2s,opacity .2s}
+.card.playing{border-color:var(--accent)}
+.card.win{border-color:var(--gold);transform:scale(1.02)}
+.card.lose{opacity:.25;transform:scale(.97)}
+.card .main{display:flex;gap:14px;align-items:center}
+.cover{position:relative;width:min(34vw,140px);aspect-ratio:1;border-radius:14px;overflow:hidden;flex:none;background:var(--card2)}
+.cover img{width:100%;height:100%;object-fit:cover;display:block}
+.cover .ph{width:100%;height:100%;display:grid;place-items:center;font-size:40px}
+.cover .pbtn{position:absolute;inset:auto 8px 8px auto;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.65);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:grid;place-items:center;font-size:18px;color:#fff}
+.card.playing .pbtn{background:var(--accent)}
+.meta{min-width:0;flex:1}
+.meta .t{font-weight:700;font-size:18px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.meta .a{color:var(--muted);font-size:15px;margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.meta .al{color:var(--muted);font-size:12px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}
+.win-btn{padding:14px;border-radius:14px;background:var(--card2);font-weight:700;font-size:17px}
+.win-btn:active{background:var(--gold);color:#000}
+.vs{align-self:center;font-weight:900;font-size:18px;letter-spacing:.1em;color:var(--muted);padding:4px 14px}
+/* Liste */
+.list{list-style:none;margin:0;padding:0}
+.list li{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.list li:last-child{border:0}
+.list img,.list .ph{width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none;background:var(--card2);display:grid;place-items:center}
+.list .rk{width:28px;text-align:center;font-weight:800;color:var(--muted);flex:none}
+.list .tx{min-width:0;flex:1}
+.list .tx div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list .tx .s{font-size:13px;color:var(--muted)}
+.list a{text-decoration:none;font-size:18px;padding:6px}
+.champ{text-align:center;padding:10px 0 4px}
+.champ .crown{font-size:44px}
+.champ img,.champ .ph{width:min(62vw,240px);aspect-ratio:1;border-radius:20px;object-fit:cover;box-shadow:0 20px 60px rgba(139,108,255,.35);margin:6px auto 14px;display:grid;place-items:center;font-size:70px;background:var(--card2)}
+.champ .t{font-size:24px;font-weight:800}
+.hero{flex:1;display:flex;flex-direction:column;justify-content:center;text-align:center;gap:6px}
+.hero .big{font-size:64px}
+ol.steps{padding-left:20px;margin:6px 0}
+ol.steps li{margin:6px 0}
+code{background:var(--card2);padding:2px 6px;border-radius:6px;font-size:13px;word-break:break-all}
+/* Sheet & Toast */
+.sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;z-index:20;animation:fade .2s}
+.sheet{background:var(--card);width:100%;max-width:560px;border-radius:24px 24px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px);max-height:85dvh;overflow:auto;animation:up .25s}
+.dev{display:flex;align-items:center;gap:12px;width:100%;padding:14px;border-radius:14px;background:var(--card2);margin:8px 0;text-align:left}
+.dev.on{outline:2px solid var(--accent)}
+.dev .ic{font-size:24px}
+a.btn{text-decoration:none;color:inherit}
+.embed-host:empty{display:none}
+.embed-host iframe{border-radius:12px;display:block}
+.demo-embed{background:var(--card2);border-radius:12px;padding:14px;text-align:center;font-size:14px;color:var(--muted)}
+.hint{font-size:12px;color:var(--muted);margin-top:6px}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 24px);transform:translateX(-50%);background:#2b2b3d;color:#fff;padding:12px 16px;border-radius:14px;font-size:15px;max-width:92vw;z-index:30;box-shadow:0 10px 30px rgba(0,0,0,.4);animation:up .2s}
+@keyframes up{from{transform:translate(var(--tx,0),30px);opacity:0}}
+.toast{--tx:-50%}
+@keyframes fade{from{opacity:0}}
+.spin{width:36px;height:36px;border:4px solid var(--card2);border-top-color:var(--accent);border-radius:50%;animation:rot 1s linear infinite;margin:0 auto 14px}
+@keyframes rot{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+const AUTH_URL = 'https://accounts.spotify.com/authorize';
+const TOKEN_URL = 'https://accounts.spotify.com/api/token';
+const API = 'https://api.spotify.com/v1';
+const SCOPES = 'user-library-read user-read-playback-state user-modify-playback-state';
+const REDIRECT = location.origin + location.pathname;
+
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('sb_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('sb_' + k, JSON.stringify(v)); } catch (e) { console.warn('Speichern fehlgeschlagen', e); } },
+  del(k) { localStorage.removeItem('sb_' + k); }
+};
+const $ = s => document.querySelector(s);
+const app = $('#app');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+// ---------- Zustand ----------
+let demo = LS.get('demo', false);
+let library = LS.get('library', null);          // {tracks:[...], loadedAt}
+let tourney = LS.get('tourney', null);
+let undoStack = [];
+let playing = null;                             // uri, die gerade läuft
+let devices = [];
+let view = 'home';
+const opts = Object.assign({ size: 'all', mode: 'random', year: 'all', start: 30000, autoplay: false, player: 'app' }, LS.get('opts', {}));
+const saveOpts = () => LS.set('opts', opts);
+
+// ---------- Auth (PKCE, ohne Server) ----------
+async function login() {
+  const cid = LS.get('clientId', '');
+  if (!cid) { view = 'settings'; return render(); }
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(64)));
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  LS.set('pkce_verifier', verifier); LS.set('pkce_state', state);
+  const p = new URLSearchParams({ client_id: cid, response_type: 'code', redirect_uri: REDIRECT, scope: SCOPES, code_challenge_method: 'S256', code_challenge: challenge, state });
+  location.href = AUTH_URL + '?' + p;
+}
+async function tokenRequest(params) {
+  const r = await fetch(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error_description || j.error || 'Token-Fehler'); e.auth = true; throw e; }
+  const old = LS.get('token', {}) || {};
+  const tok = { access: j.access_token, refresh: j.refresh_token || old.refresh, exp: Date.now() + j.expires_in * 1000 };
+  LS.set('token', tok);
+  return tok;
+}
+async function handleCallback() {
+  const p = new URLSearchParams(location.search);
+  if (!p.has('code') && !p.has('error')) return;
+  history.replaceState(null, '', REDIRECT);
+  if (p.get('error')) return toast('Anmeldung abgebrochen (' + p.get('error') + ')');
+  if (p.get('state') !== LS.get('pkce_state')) return toast('Anmeldung ungültig – bitte nochmal versuchen.');
+  try {
+    await tokenRequest({ grant_type: 'authorization_code', code: p.get('code'), redirect_uri: REDIRECT, client_id: LS.get('clientId'), code_verifier: LS.get('pkce_verifier') });
+    demo = false; LS.set('demo', false);
+  } catch (e) { toast('Anmeldung fehlgeschlagen: ' + e.message); }
+  LS.del('pkce_state'); LS.del('pkce_verifier');
+}
+const loggedIn = () => !!(LS.get('token', null) || {}).refresh;
+async function getToken() {
+  let t = LS.get('token', null);
+  if (!t || !t.refresh) { const e = new Error('Nicht angemeldet'); e.auth = true; throw e; }
+  if (Date.now() > t.exp - 60000) t = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh, client_id: LS.get('clientId') });
+  return t.access;
+}
+function logout() { LS.del('token'); LS.del('library'); library = null; demo = false; LS.set('demo', false); view = 'home'; render(); }
+
+async function api(path, { method = 'GET', body } = {}, retry = true) {
+  const r = await fetch(API + path, {
+    method,
+    headers: Object.assign({ Authorization: 'Bearer ' + await getToken() }, body ? { 'Content-Type': 'application/json' } : {}),
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (r.status === 401 && retry) { const t = LS.get('token'); t.exp = 0; LS.set('token', t); return api(path, { method, body }, false); }
+  if (r.status === 429 && retry) { await sleep((+r.headers.get('Retry-After') || 2) * 1000); return api(path, { method, body }, false); }
+  const txt = await r.text();
+  let j = null; try { j = txt ? JSON.parse(txt) : null; } catch { }
+  if (!r.ok) { const e = new Error((j && j.error && j.error.message) || ('HTTP ' + r.status)); e.status = r.status; e.reason = j && j.error && j.error.reason; throw e; }
+  return j;
+}
+
+// ---------- Lieblingssongs laden ----------
+function slim(t, added) {
+  const imgs = (t.album && t.album.images) || [];
+  return { id: t.id, uri: t.uri, n: t.name, a: (t.artists || []).map(x => x.name).join(', '), al: (t.album && t.album.name) || '', img: (imgs[1] || imgs[0] || {}).url || '', d: t.duration_ms || 0, ad: added || '' };
+}
+async function loadLiked(onProgress) {
+  const first = await api('/me/tracks?limit=50&offset=0');
+  const total = first.total, pages = [first], offsets = [];
+  for (let o = 50; o < total; o += 50) offsets.push(o);
+  let done = Math.min(50, total); onProgress(done, total);
+  const worker = async () => {
+    while (offsets.length) {
+      const o = offsets.shift();
+      pages[o / 50] = await api(`/me/tracks?limit=50&offset=${o}`);
+      done = Math.min(done + 50, total); onProgress(done, total);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  const seen = new Set(), out = [];
+  for (const pg of pages) for (const it of (pg && pg.items) || []) {
+    const t = it.track;
+    if (!t || !t.id || t.is_local || seen.has(t.id)) continue;
+    seen.add(t.id); out.push(slim(t, it.added_at));
+  }
+  return out;
+}
+async function refreshLibrary() {
+  view = 'loading'; render('Lieblingssongs werden geladen …');
+  try {
+    const tracks = await loadLiked((d, t) => { const el = $('#loadmsg'); if (el) el.textContent = `${d} von ${t} Lieblingssongs geladen …`; });
+    library = { tracks, loadedAt: Date.now() }; LS.set('library', library);
+    toast(`${tracks.length} Lieblingssongs geladen`);
+  } catch (e) { errToast(e); }
+  view = 'home'; render();
+}
+
+// ---------- Demo-Daten ----------
+function demoLibrary() {
+  const words = ['Midnight', 'Neon', 'Ocean', 'Golden', 'Paper', 'Velvet', 'Echo', 'Summer', 'Wild', 'Silver', 'Electric', 'Broken', 'Lucky', 'Crystal', 'Faded', 'Northern'];
+  const nouns = ['Hearts', 'City', 'Lights', 'Drive', 'Dreams', 'Skyline', 'River', 'Fire', 'Highway', 'Signals', 'Waves', 'Moon'];
+  const artists = ['The Lanterns', 'Mira Vale', 'Kidd Atlas', 'Nova & Rue', 'Glasshouse', 'Juno Park', 'Static Bloom', 'Felix Ardent'];
+  const emo = ['🎸', '🎹', '🎧', '🥁', '🎺', '🎻', '🎤', '💿'];
+  const tracks = [];
+  for (let i = 0; i < 169; i++) {
+    const y = 2026 - (i % 5);
+    tracks.push({ id: 'demo' + i, uri: 'spotify:track:demo' + i, n: `${words[i % words.length]} ${nouns[(i * 7) % nouns.length]}`, a: artists[(i * 3) % artists.length], al: 'Demo-Album ' + (i % 9 + 1), img: '', e: emo[i % emo.length], d: 200000 + (i * 3711) % 90000, ad: `${y}-0${(i % 9) + 1}-15T10:00:00Z` });
+  }
+  return { tracks, loadedAt: Date.now() };
+}
+function startDemo() { demo = true; LS.set('demo', true); library = demoLibrary(); LS.set('library', library); view = 'home'; render(); toast('Demo-Modus: Wiedergabe wird nur simuliert'); }
+
+// ---------- Geräte & Wiedergabe ----------
+// Zwei Wege, alles am iPhone:
+//  'app'   = Spotify-App auf dem iPhone, ferngesteuert über Spotify Connect (ganzer Song, Premium)
+//  'embed' = Spotify-Player direkt in Songbattle eingebettet (kein App-Wechsel; je nach Konto oft nur Vorschau)
+const devIcon = t => ({ Computer: '💻', Smartphone: '📱', Speaker: '🔊', TV: '📺', Tablet: '📱' }[t] || '🎵');
+let pendingTrack = null;   // Song, der nach Rückkehr aus der Spotify-App starten soll
+async function fetchDevices() {
+  if (demo) { devices = [{ id: 'iph', name: 'iPhone (Demo)', type: 'Smartphone', is_active: true }, { id: 'box', name: 'Wohnzimmer (Demo)', type: 'Speaker' }]; return devices; }
+  const j = await api('/me/player/devices');
+  devices = (j && j.devices) || [];
+  return devices;
+}
+function chosenDevice() {
+  const saved = LS.get('device', null);
+  if (saved) {
+    const d = devices.find(x => x.id === saved.id) || devices.find(x => x.name === saved.name);
+    if (d) return d;
+  }
+  return devices.find(x => x.type === 'Smartphone') || devices.find(x => x.is_active) || null;
+}
+function startPos(dur) {
+  if (opts.start === 'mid') return Math.floor(dur * 0.4);
+  return Math.min(opts.start, Math.max(0, dur - 15000));
+}
+function play(track) { return opts.player === 'embed' ? playEmbed(track) : playConnect(track); }
+function stopPlayback() { stopEmbed(); playing = null; }
+async function playConnect(track, isRetry) {
+  if (demo) { playing = playing === track.uri ? null : track.uri; updatePlaying(); toast(playing ? `▶ Demo: „${track.n}“ läuft in der Spotify-App` : '⏸ Pausiert'); return; }
+  if (playing === track.uri) {
+    playing = null; updatePlaying();
+    try { await api('/me/player/pause', { method: 'PUT' }); } catch { }
+    return;
+  }
+  let dev = chosenDevice();
+  if (!dev) { try { await fetchDevices(); } catch (e) { return errToast(e); } dev = chosenDevice(); }
+  if (!dev) return openWakeSheet(track);
+  try {
+    await api('/me/player/play?device_id=' + encodeURIComponent(dev.id), { method: 'PUT', body: { uris: [track.uri], position_ms: startPos(track.d) } });
+    playing = track.uri; updatePlaying(); updateDeviceChip();
+  } catch (e) {
+    if ((e.status === 404 || e.status === 502) && !isRetry) {   // Gerät schläft oder ID hat sich geändert
+      try { await fetchDevices(); } catch { }
+      if (chosenDevice()) return playConnect(track, true);
+      return openWakeSheet(track);
+    }
+    if (e.status === 404 || e.status === 502) return openWakeSheet(track);
+    if (e.status === 403) {
+      toast('Fernsteuerung braucht Spotify Premium – ich schalte auf den eingebauten Player um.');
+      opts.player = 'embed'; saveOpts(); return playEmbed(track);
+    }
+    errToast(e);
+  }
+}
+// iOS legt die Spotify-App schlafen, wenn sie im Hintergrund nichts spielt. Dann kurz öffnen.
+function openWakeSheet(track) {
+  pendingTrack = track;
+  sheet(`<h2 style="margin-top:0">📱 Spotify-App aufwecken</h2>
+    <p class="small muted">Die Spotify-App auf deinem iPhone ist gerade nicht erreichbar (iOS pausiert sie im Hintergrund).</p>
+    <ol class="steps small"><li>Unten tippen – Spotify öffnet sich.</li><li>Oben links auf <b>„◀ Safari“</b> bzw. <b>„◀ Songbattle“</b> tippen.</li><li>Der Song startet dann automatisch.</li></ol>
+    <a class="btn primary" href="https://open.spotify.com/track/${esc(track.id)}" data-act="wake">Spotify-App öffnen</a>
+    <button class="btn" data-act="useembed">Stattdessen hier im Songbattle abspielen</button>
+    <button class="btn ghost" data-act="devices">Anderes Gerät wählen</button>`);
+}
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !pendingTrack || opts.player === 'embed') return;
+  const t = pendingTrack; pendingTrack = null; closeSheet();
+  await sleep(400);
+  try { await fetchDevices(); } catch { }
+  updateDeviceChip();
+  if (chosenDevice()) playConnect(t, true); else toast('Spotify noch nicht bereit – tippe nochmal auf ▶.');
+});
+
+// Eingebetteter Player (Spotify iFrame API)
+let embedApi = null;
+function loadEmbedApi() {
+  if (embedApi) return embedApi;
+  embedApi = new Promise((res, rej) => {
+    window.onSpotifyIframeApiReady = a => res(a);
+    const s = document.createElement('script');
+    s.src = 'https://open.spotify.com/embed/iframe-api/v1'; s.async = true;
+    s.onerror = () => { embedApi = null; rej(new Error('Spotify-Player konnte nicht geladen werden (offline?)')); };
+    document.body.appendChild(s);
+  });
+  return embedApi;
+}
+function stopEmbed() {
+  document.querySelectorAll('.embed-host').forEach(h => h.innerHTML = '');
+  if (opts.player === 'embed') { playing = null; updatePlaying(); }
+}
+async function playEmbed(track) {
+  const card = [...document.querySelectorAll('.card[data-uri]')].find(c => c.dataset.uri === track.uri);
+  const wasPlaying = playing === track.uri;
+  stopEmbed();
+  if (wasPlaying || !card) { updatePlaying(); return; }
+  playing = track.uri; updatePlaying();
+  const host = card.querySelector('.embed-host');
+  if (demo) { host.innerHTML = `<div class="demo-embed">▶ Demo-Player: „${esc(track.n)}“</div>`; return; }
+  host.innerHTML = '<div></div>';
+  try {
+    const IFrameAPI = await loadEmbedApi();
+    if (playing !== track.uri) return;
+    IFrameAPI.createController(host.firstChild, { uri: track.uri, width: '100%', height: 80 }, ctl => {
+      ctl.addListener('ready', () => { try { ctl.play(); } catch { } });
+    });
+  } catch (e) { errToast(e); playing = null; updatePlaying(); }
+}
+function updatePlaying() {
+  document.querySelectorAll('.card[data-uri]').forEach(c => {
+    const on = c.dataset.uri === playing;
+    c.classList.toggle('playing', on);
+    const b = c.querySelector('.pbtn'); if (b) b.textContent = on ? '❚❚' : '▶';
+  });
+}
+function updateDeviceChip() {
+  const el = $('#devchip'); if (!el) return;
+  const d = chosenDevice();
+  el.className = 'chip' + (d ? '' : ' warn');
+  el.innerHTML = d ? `${devIcon(d.type)} ${esc(d.name)}` : '⚠️ Gerät wählen';
+}
+async function openDeviceSheet() {
+  sheet(`<h2 style="margin-top:0">Wiedergabe-Gerät</h2><div id="devlist"><div class="spin"></div></div>
+    <p class="small muted">Öffne die <b>Spotify-App auf dem iPhone</b> und starte kurz einen Song – dann erscheint das iPhone hier. Songbattle steuert sie per Spotify Connect.</p>
+    <button class="btn" data-act="devrefresh">↻ Aktualisieren</button><button class="btn ghost" data-act="closesheet">Fertig</button>`);
+  await renderDeviceList();
+}
+async function renderDeviceList() {
+  const box = $('#devlist'); if (!box) return;
+  try { await fetchDevices(); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  const cur = chosenDevice();
+  box.innerHTML = devices.length ? devices.map(d => `<button class="dev ${cur && cur.id === d.id ? 'on' : ''}" data-act="pickdev" data-id="${esc(d.id)}">
+      <span class="ic">${devIcon(d.type)}</span><span style="flex:1"><b>${esc(d.name)}</b><br><span class="small muted">${esc(d.type)}${d.is_active ? ' · aktiv' : ''}</span></span>${cur && cur.id === d.id ? '✓' : ''}</button>`).join('')
+    : `<div class="panel" style="text-align:center"><div style="font-size:34px">📱</div><b>Kein Gerät gefunden</b><p class="small muted">Die Spotify-App ist geschlossen, schläft im Hintergrund oder ist mit einem anderen Konto angemeldet.</p></div>`;
+  updateDeviceChip();
+}
+
+// ---------- Turnier ----------
+function pool() {
+  let t = (library && library.tracks) || [];
+  if (opts.year !== 'all') t = t.filter(x => (x.ad || '').slice(0, 4) === opts.year);
+  return t;
+}
+function years() {
+  const c = {};
+  for (const t of (library && library.tracks) || []) { const y = (t.ad || '').slice(0, 4); if (y) c[y] = (c[y] || 0) + 1; }
+  return Object.keys(c).sort().reverse().map(y => [y, c[y]]);
+}
+const sizes = [8, 16, 32, 64, 128, 'all'];
+const sizeOf = n => opts.size === 'all' ? n : Math.min(opts.size, n);
+// Runde aufbauen: Ist die Anzahl keine Zweierpotenz (z. B. 169), spielt zuerst eine
+// Qualifikation (169 → 128: 41 Duelle, 87 Songs ziehen per Freilos direkt weiter).
+function setupRound(players) {
+  const n = players.length;
+  let P = 1; while (P * 2 <= n) P *= 2;
+  const sh = shuffle(players);
+  if (P === n) return { entrants: sh, byes: [], roundTotal: n, qual: false };
+  const k = n - P;
+  return { entrants: sh.slice(0, 2 * k), byes: sh.slice(2 * k), roundTotal: n, qual: true };
+}
+function startTourney() {
+  const p = pool();
+  if (p.length < 2) return toast('Zu wenige Songs für ein Battle.');
+  const size = sizeOf(p.length);
+  const picked = opts.mode === 'newest'
+    ? p.slice().sort((a, b) => (b.ad || '').localeCompare(a.ad || '')).slice(0, size)
+    : shuffle(p).slice(0, size);
+  tourney = Object.assign({ size, idx: 0, winners: [], out: [], done: false, champion: null, label: opts.year === 'all' ? 'Alle Favoriten' : 'Favoriten ' + opts.year, startedAt: Date.now() }, setupRound(picked));
+  undoStack = []; stopPlayback();
+  LS.set('tourney', tourney);
+  view = 'battle'; render();
+  if (opts.autoplay) play(tourney.entrants[0], 0);
+}
+function roundName(n, qual) { return qual ? 'Qualifikation' : ({ 2: 'Finale', 4: 'Halbfinale', 8: 'Viertelfinale', 16: 'Achtelfinale' }[n] || `Runde der ${n}`); }
+const curRoundName = t => roundName(t.roundTotal || t.entrants.length, t.qual);
+function pick(side) {
+  if (!tourney || tourney.done) return;
+  const t = tourney;
+  const a = t.entrants[t.idx * 2], b = t.entrants[t.idx * 2 + 1];
+  const w = side === 0 ? a : b, l = side === 0 ? b : a;
+  const cards = document.querySelectorAll('.card');
+  cards.forEach((c, i) => c.classList.add(i === side ? 'win' : 'lose'));
+  document.querySelectorAll('.win-btn').forEach(b => b.disabled = true);
+  undoStack.push(JSON.stringify(t));
+  const total = t.roundTotal || t.entrants.length;
+  const remainingAfter = total - t.entrants.length / 2;
+  t.winners.push(w);
+  t.out.push({ t: l, place: remainingAfter + 1, rn: curRoundName(t) });
+  t.idx++;
+  if (t.idx * 2 >= t.entrants.length) {
+    const next = t.winners.concat(t.byes || []);
+    if (next.length === 1) { t.done = true; t.champion = w; saveChampion(); }
+    else Object.assign(t, { winners: [], idx: 0 }, setupRound(next));
+  }
+  LS.set('tourney', tourney);
+  setTimeout(() => {
+    stopEmbed();
+    view = tourney.done ? 'result' : 'battle'; render();
+    if (!tourney.done && opts.autoplay) play(tourney.entrants[tourney.idx * 2], 0);
+  }, 320);
+}
+function undo() {
+  if (!undoStack.length) return;
+  tourney = JSON.parse(undoStack.pop()); LS.set('tourney', tourney);
+  view = 'battle'; render();
+}
+function saveChampion() {
+  const h = LS.get('hall', []);
+  h.unshift({ t: tourney.champion, size: tourney.size, label: tourney.label, at: Date.now() });
+  LS.set('hall', h.slice(0, 30));
+}
+function ranking() {
+  const outs = tourney.out.map(o => ({ t: o.t, place: o.place || o.r / 2 + 1, rn: o.rn || roundName(o.r) }))
+    .sort((x, y) => x.place - y.place);
+  return [{ t: tourney.champion, place: 1 }].concat(outs);
+}
+const placeLabel = e => ({ 1: '🥇', 2: '🥈', 3: '🥉' }[e.place] || `${e.place}.`);
+async function share() {
+  const r = ranking();
+  const text = `🏆 Mein Songbattle (${tourney.size} Songs, ${tourney.label})\n` + r.slice(0, 4).map((e, i) => `${['🥇', '🥈', '🥉', '4.'][i]} ${e.t.n} – ${e.t.a}`).join('\n')
+    + (tourney.champion.id.startsWith('demo') ? '' : `\nhttps://open.spotify.com/track/${tourney.champion.id}`);
+  try {
+    if (navigator.share) await navigator.share({ title: 'Songbattle', text });
+    else { await navigator.clipboard.writeText(text); toast('Ergebnis kopiert'); }
+  } catch { }
+}
+
+// ---------- UI-Helfer ----------
+let toastTimer;
+function toast(msg) {
+  let el = $('.toast'); if (el) el.remove();
+  el = document.createElement('div'); el.className = 'toast'; el.textContent = msg; document.body.appendChild(el);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.remove(), 3800);
+}
+function errToast(e) {
+  if (e && e.auth) { toast('Sitzung abgelaufen – bitte neu anmelden.'); LS.del('token'); view = 'home'; render(); return; }
+  if (e && e.status === 403 && /user may not be registered|not registered/i.test(e.message)) return toast('Dein Spotify-Konto ist in der Developer-App nicht als Nutzer eingetragen (User Management).');
+  toast('Fehler: ' + (e && e.message || e));
+}
+function sheet(html) {
+  closeSheet();
+  const bg = document.createElement('div'); bg.className = 'sheet-bg';
+  bg.innerHTML = `<div class="sheet">${html}</div>`;
+  bg.addEventListener('click', e => { if (e.target === bg) closeSheet(); });
+  document.body.appendChild(bg);
+}
+function closeSheet() { const s = $('.sheet-bg'); if (s) s.remove(); }
+const cover = (t, cls = '') => t.img ? `<img class="${cls}" src="${esc(t.img)}" alt="" loading="lazy">` : `<div class="ph ${cls}">${t.e || '🎵'}</div>`;
+const seg = (key, items) => `<div class="seg">${items.map(([v, l, dis]) => `<button class="${String(opts[key]) === String(v) ? 'on' : ''}" data-act="opt" data-k="${key}" data-v="${v}" ${dis ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
+const fmtDate = ts => new Date(ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+
+// ---------- Views ----------
+function render(msg) {
+  closeSheet();
+  if (view === 'loading') {
+    app.innerHTML = `<div class="hero"><div class="spin"></div><div id="loadmsg" class="muted">${esc(msg || 'Lädt …')}</div></div>`;
+    return;
+  }
+  if (view === 'settings') return renderSettings();
+  if (view === 'battle' && tourney && !tourney.done) return renderBattle();
+  if (view === 'result' && tourney && tourney.done) return renderResult();
+  if (!loggedIn() && !demo) return renderWelcome();
+  return renderHome();
+}
+
+function renderWelcome() {
+  const hasCid = !!LS.get('clientId', '');
+  app.innerHTML = `
+    <div class="top"><div class="logo">⚔️ <span>Songbattle</span></div><button class="icon-btn" data-act="settings" aria-label="Einstellungen">⚙️</button></div>
+    <div class="hero">
+      <div class="big">🎧</div>
+      <h1>Welcher Lieblingssong gewinnt?</h1>
+      <p class="muted">Deine Spotify-Favoriten treten im K.-o.-System gegeneinander an. Alles läuft auf deinem iPhone – auswählen, abspielen, abstimmen.</p>
+    </div>
+    ${hasCid ? `<button class="btn primary" data-act="login">Mit Spotify anmelden</button>` : `<button class="btn primary" data-act="settings">Einrichten</button>`}
+    <button class="btn ghost" data-act="demo">Demo ausprobieren</button>`;
+}
+
+function renderHome() {
+  const n = library ? library.tracks.length : 0;
+  const p = pool().length;
+  const hall = LS.get('hall', []);
+  const running = tourney && !tourney.done;
+  const ys = years();
+  app.innerHTML = `
+    <div class="top"><div class="logo">⚔️ <span>Songbattle</span></div>
+      <div style="display:flex;gap:8px;align-items:center">${opts.player === 'app' ? '<button id="devchip" class="chip" data-act="devices">…</button>' : ''}<button class="icon-btn" data-act="settings" aria-label="Einstellungen">⚙️</button></div></div>
+    ${demo ? `<div class="panel small" style="border:1px dashed var(--gold)">🧪 <b>Demo-Modus</b> – Beispieldaten, Wiedergabe wird simuliert. <a href="#" data-act="exitdemo">Beenden</a></div>` : ''}
+    <div class="panel row">
+      <div><b>❤️ ${n.toLocaleString('de-DE')} Lieblingssongs</b><div class="small muted">${library ? 'geladen am ' + fmtDate(library.loadedAt) : 'noch nicht geladen'}</div></div>
+      ${demo ? '' : `<button class="chip" data-act="reload">↻ ${library ? 'Aktualisieren' : 'Laden'}</button>`}
+    </div>
+    ${running ? `<div class="panel"><b>⏸ Laufendes Battle</b><div class="small muted">${curRoundName(tourney)} · ${tourney.out.length} von ${tourney.size - 1} Duellen gespielt</div>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" data-act="resume">Fortsetzen</button><button class="btn ghost" style="margin:0;flex:.5" data-act="discard">Verwerfen</button></div></div>` : ''}
+    ${library ? `
+    <h2>Neues Battle</h2>
+    <div class="label">Songs aus</div>
+    <select data-act="year">
+      <option value="all" ${opts.year === 'all' ? 'selected' : ''}>Allen Favoriten (${n})</option>
+      ${ys.map(([y, c]) => `<option value="${y}" ${opts.year === y ? 'selected' : ''}>Hinzugefügt ${y} (${c})</option>`).join('')}
+    </select>
+    <div class="label">Auswahl</div>
+    ${seg('mode', [['random', '🎲 Zufällig'], ['newest', '🆕 Neueste']])}
+    <div class="label">Teilnehmer</div>
+    ${seg('size', sizes.map(s => s === 'all' ? ['all', 'Alle'] : [s, s, s > p]))}
+    <div class="label">Abspielen über</div>
+    ${seg('player', [['app', '📱 Spotify-App'], ['embed', '▶ Im Songbattle']])}
+    <div class="hint">${opts.player === 'app' ? 'Ganzer Song über die Spotify-App auf diesem iPhone (Premium). Songbattle bleibt dabei offen.' : 'Player direkt in Songbattle, ohne App-Wechsel. Je nach Konto oft nur 30-Sekunden-Vorschau.'}</div>
+    ${opts.player === 'app' ? `<div class="label">Startpunkt im Song</div>
+    ${seg('start', [[0, 'Anfang'], [30000, '0:30'], [60000, '1:00'], ['mid', 'Mitte']])}` : ''}
+    <div class="row" style="margin-top:12px"><div><b>Auto-Play</b><div class="small muted">Song links/oben startet bei jedem neuen Duell</div></div>
+      <label class="switch"><input type="checkbox" data-act="autoplay" ${opts.autoplay ? 'checked' : ''}><span></span></label></div>
+    <div style="margin-top:16px"><button class="btn primary" data-act="start">⚔️ Battle starten (${sizeOf(p)} Songs · ${Math.max(0, sizeOf(p) - 1)} Duelle)</button></div>
+    ` : `<button class="btn primary" data-act="reload">❤️ Lieblingssongs laden</button>`}
+    ${hall.length ? `<h2>Hall of Fame</h2><div class="panel" style="padding:6px 14px"><ul class="list">${hall.slice(0, 10).map(h => `
+      <li>${cover(h.t)}<div class="tx"><div><b>${esc(h.t.n)}</b></div><div class="s">${esc(h.t.a)} · ${h.size} Songs · ${fmtDate(h.at)}</div></div></li>`).join('')}</ul></div>` : ''}
+  `;
+  refreshChipSoon();
+}
+function refreshChipSoon() {
+  if (opts.player !== 'app') return;
+  updateDeviceChip();
+  if (!devices.length) fetchDevices().then(updateDeviceChip).catch(() => { });
+}
+
+function renderBattle() {
+  const t = tourney, total = t.entrants.length / 2;
+  const a = t.entrants[t.idx * 2], b = t.entrants[t.idx * 2 + 1];
+  const pct = Math.round(t.out.length / (t.size - 1) * 100);
+  const card = (tr, side) => `
+    <div class="card" data-uri="${esc(tr.uri)}">
+      <div class="main">
+        <button class="cover" data-act="play" data-side="${side}" aria-label="Abspielen">${cover(tr)}<span class="pbtn">▶</span></button>
+        <div class="meta"><div class="t">${esc(tr.n)}</div><div class="a">${esc(tr.a)}</div><div class="al">${esc(tr.al)}</div></div>
+      </div>
+      <div class="embed-host"></div>
+      <button class="win-btn" data-act="pick" data-side="${side}">👑 Weiter</button>
+    </div>`;
+  app.innerHTML = `
+    <div class="top">
+      <button class="icon-btn" data-act="home" aria-label="Menü">☰</button>
+      <div class="round"><b>${curRoundName(t)}</b><span>Duell ${t.idx + 1} von ${total}${t.byes && t.byes.length ? ` · ${t.byes.length} Songs mit Freilos` : ''}</span></div>
+      <button class="icon-btn" data-act="undo" aria-label="Rückgängig" ${undoStack.length ? '' : 'disabled'}>↶</button>
+    </div>
+    <div class="progress"><i style="width:${pct}%"></i></div>
+    <div class="arena">${card(a, 0)}<div class="vs">VS</div>${card(b, 1)}</div>
+    <div style="text-align:center;margin-top:12px">${opts.player === 'app' ? '<button id="devchip" class="chip" data-act="devices">…</button>' : '<span class="chip">▶ Player im Songbattle</span>'}</div>`;
+  updatePlaying();
+  refreshChipSoon();
+}
+
+function renderResult() {
+  const r = ranking(), c = tourney.champion;
+  app.innerHTML = `
+    <div class="top"><button class="icon-btn" data-act="home" aria-label="Menü">☰</button><div class="logo">Ergebnis</div><button class="icon-btn" data-act="undo" aria-label="Rückgängig" ${undoStack.length ? '' : 'disabled'}>↶</button></div>
+    <div class="champ">
+      <div class="crown">👑</div>
+      ${cover(c)}
+      <div class="t">${esc(c.n)}</div>
+      <div class="muted">${esc(c.a)}</div>
+    </div>
+    <div class="card" data-uri="${esc(c.uri)}" style="background:none;padding:0;margin-top:12px"><button class="btn primary" data-act="playchamp">▶ Champion abspielen</button><div class="embed-host"></div></div>
+    <button class="btn" data-act="share">📤 Ergebnis teilen</button>
+    <h2>Rangliste · ${tourney.size} Songs</h2>
+    <div class="panel" style="padding:6px 14px"><ul class="list">${r.map(e => `
+      <li><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.rn ? ' · raus: ' + e.rn : ''}</div></div>
+      ${e.t.id.startsWith('demo') ? '' : `<a href="https://open.spotify.com/track/${esc(e.t.id)}" target="_blank" rel="noopener" aria-label="In Spotify öffnen">↗</a>`}</li>`).join('')}</ul></div>
+    <button class="btn primary" data-act="new" style="margin-top:8px">⚔️ Neues Battle</button>`;
+}
+
+function renderSettings() {
+  const cid = LS.get('clientId', '');
+  app.innerHTML = `
+    <div class="top"><button class="icon-btn" data-act="home" aria-label="Zurück">←</button><div class="logo">Einstellungen</div><span style="width:44px"></span></div>
+    <h2>Spotify-Verbindung</h2>
+    <div class="panel small">
+      <ol class="steps">
+        <li><a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> öffnen (geht auch am iPhone) → <b>Create app</b>.</li>
+        <li>Als <b>Redirect URI</b> genau diese Adresse eintragen:<br><code id="redir">${esc(REDIRECT)}</code> <a href="#" data-act="copyredir">kopieren</a></li>
+        <li>Bei „Which API/SDKs“ <b>Web API</b> anhaken, speichern.</li>
+        <li>Unter <b>User Management</b> deine Spotify-E-Mail eintragen.</li>
+        <li>Die <b>Client ID</b> hier einfügen:</li>
+      </ol>
+      <input type="text" id="cid" placeholder="Client ID" value="${esc(cid)}" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div style="margin-top:12px"><button class="btn primary" data-act="savecid">Speichern & anmelden</button></div>
+      <p class="muted" style="margin-bottom:0">Für ganze Songs über die Spotify-App ist <b>Spotify Premium</b> nötig. Es wird kein Passwort und keine Daten an Dritte übertragen – alles bleibt in diesem Browser.</p>
+    </div>
+    ${loggedIn() ? `<button class="btn" data-act="logout">Abmelden</button>` : ''}
+    <button class="btn ghost" data-act="demo">Demo-Modus starten</button>
+    <button class="btn ghost" data-act="reset" style="color:var(--bad)">Alle Daten in diesem Browser löschen</button>
+    <h2>Auf den Home-Bildschirm</h2>
+    <div class="panel small muted">In Safari auf <b>Teilen</b> → <b>Zum Home-Bildschirm</b> tippen. Dann startet Songbattle wie eine App im Vollbild.</div>`;
+}
+
+// ---------- Events ----------
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const act = el.dataset.act;
+  if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault();
+  if (el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type === 'checkbox')) return;
+  switch (act) {
+    case 'login': return login();
+    case 'settings': view = 'settings'; return render();
+    case 'home': view = 'home'; return render();
+    case 'demo': return startDemo();
+    case 'exitdemo': demo = false; LS.set('demo', false); library = null; LS.del('library'); devices = []; view = 'home'; return render();
+    case 'reload': return refreshLibrary();
+    case 'opt': {
+      const k = el.dataset.k, v = el.dataset.v;
+      opts[k] = ((k === 'size' && v !== 'all') || (k === 'start' && v !== 'mid')) ? +v : v;
+      if (k === 'player') stopPlayback();
+      saveOpts(); return render();
+    }
+    case 'start': case 'new': return startTourney();
+    case 'resume': undoStack = []; view = 'battle'; return render();
+    case 'discard': if (confirm('Laufendes Battle verwerfen?')) { tourney = null; LS.del('tourney'); render(); } return;
+    case 'pick': return pick(+el.dataset.side);
+    case 'undo': return undo();
+    case 'play': return play(tourney.entrants[tourney.idx * 2 + (+el.dataset.side)]);
+    case 'playchamp': return play(tourney.champion);
+    case 'share': return share();
+    case 'devices': return openDeviceSheet();
+    case 'devrefresh': return renderDeviceList();
+    case 'closesheet': return closeSheet();
+    case 'wake': return;   // Link öffnet die Spotify-App; Rückkehr startet den Song (visibilitychange)
+    case 'useembed': { const t = pendingTrack; pendingTrack = null; opts.player = 'embed'; saveOpts(); closeSheet(); render(); if (t) playEmbed(t); return; }
+    case 'pickdev': {
+      const d = devices.find(x => x.id === el.dataset.id);
+      if (d) { LS.set('device', { id: d.id, name: d.name }); toast(`${devIcon(d.type)} Wiedergabe auf „${d.name}“`); }
+      return renderDeviceList();
+    }
+    case 'copyredir': try { await navigator.clipboard.writeText(REDIRECT); toast('Redirect URI kopiert'); } catch { toast(REDIRECT); } return;
+    case 'savecid': {
+      const v = $('#cid').value.trim();
+      if (!/^[0-9a-f]{32}$/i.test(v)) return toast('Die Client ID hat 32 Zeichen (0–9, a–f).');
+      LS.set('clientId', v); return login();
+    }
+    case 'logout': return logout();
+    case 'reset':
+      if (confirm('Alle Songbattle-Daten (Anmeldung, Songs, Hall of Fame) in diesem Browser löschen?')) {
+        Object.keys(localStorage).filter(k => k.startsWith('sb_')).forEach(k => localStorage.removeItem(k)); location.reload();
+      }
+      return;
+  }
+});
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.dataset.act === 'year') { opts.year = el.value; saveOpts(); render(); }
+  if (el.dataset.act === 'autoplay') { opts.autoplay = el.checked; saveOpts(); }
+});
+
+// ---------- Start ----------
+(async () => {
+  await handleCallback();
+  if (loggedIn() && !library && !demo) return refreshLibrary();
+  if (tourney && !tourney.done) view = 'battle';
+  render();
+})();
+</script>
+</body>
+</html>
