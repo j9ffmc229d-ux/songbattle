@@ -88,6 +88,8 @@ Im Ergebnis tippst du auf **🔍 128 neue Songs nach diesem Ranking finden**. So
 
 Pro Künstler kommen höchstens 4 Songs in die Auswahl.
 
+**🧭 Geschmacksprofil anpassen** (im Ergebnis und unter Entdecken): Hake Songs an (🚫), die nicht als Vorbild dienen sollen. Sie zählen dann wie ein letzter Platz. Ihre Künstler werden nicht mehr gesucht und eher aussortiert. Über das Suchfeld findest du Songs schnell. Die Auswahl gilt für alle künftigen Suchen, deine Lieblingssongs und das Ranking ändern sich dadurch nicht. **🔍 Mit diesem Profil neue Songs finden** startet sofort eine neue Suche.
+
 Danach kannst du:
 - jeden Song mit ▶ anhören,
 - **⚔️ ein Battle mit den 128 Songs** spielen,
