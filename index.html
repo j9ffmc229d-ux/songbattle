@@ -143,7 +143,7 @@ a.btn{text-decoration:none;color:inherit}
 const AUTH_URL = 'https://accounts.spotify.com/authorize';
 const TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const API = 'https://api.spotify.com/v1';
-const SCOPES = 'user-library-read user-library-modify user-read-playback-state user-modify-playback-state';
+const SCOPES = 'user-library-read user-library-modify user-read-playback-state user-modify-playback-state playlist-modify-private';
 const REDIRECT = location.origin + location.pathname;
 // Client ID der Spotify-App „Songbattle“ (bei PKCE-Login kein Geheimnis). In den Einstellungen änderbar.
 const DEFAULT_CLIENT_ID = '566ec2e1e0c5419bbf9c16c882e1cf63';
@@ -205,10 +205,12 @@ async function handleCallback() {
   } catch (e) { toast('Anmeldung fehlgeschlagen: ' + e.message); }
   LS.del('pkce_state'); LS.del('pkce_verifier');
   const after = LS.get('afterLogin', null); LS.del('afterLogin');
+  if (after && after.discover && disc) { view = 'discover'; render(); return true; }
   if (after && after.cleanup) { const x = LS.get('results', []).find(r => r.startedAt === after.cleanup); if (x) { openCleanup(x); return true; } }
 }
 const loggedIn = () => !!(LS.get('token', null) || {}).refresh;
 const canModify = () => demo || /user-library-modify/.test((LS.get('token', null) || {}).scope || '');
+const canPlaylist = () => demo || /playlist-modify-private/.test((LS.get('token', null) || {}).scope || '');
 async function getToken() {
   let t = LS.get('token', null);
   if (!t || !t.refresh) { const e = new Error('Nicht angemeldet'); e.auth = true; throw e; }
@@ -234,7 +236,7 @@ async function api(path, { method = 'GET', body } = {}, retry = true) {
 // ---------- Lieblingssongs laden ----------
 function slim(t, added) {
   const imgs = (t.album && t.album.images) || [];
-  return { id: t.id, uri: t.uri, n: t.name, a: (t.artists || []).map(x => x.name).join(', '), al: (t.album && t.album.name) || '', img: (imgs[1] || imgs[0] || {}).url || '', d: t.duration_ms || 0, ad: added || '' };
+  return { id: t.id, uri: t.uri, n: t.name, a: (t.artists || []).map(x => x.name).join(', '), al: (t.album && t.album.name) || '', img: (imgs[1] || imgs[0] || {}).url || '', d: t.duration_ms || 0, ad: added || '', as: (t.artists || []).map(x => x.name) };
 }
 async function loadLiked(onProgress) {
   const first = await api('/me/tracks?limit=50&offset=0');
@@ -287,6 +289,7 @@ function startDemo() { demo = true; LS.set('demo', true); library = demoLibrary(
 //  'app'   = Spotify-App auf dem iPhone, ferngesteuert über Spotify Connect (ganzer Song, Premium)
 //  'embed' = Spotify-Player direkt in Songbattle eingebettet (kein App-Wechsel; je nach Konto oft nur Vorschau)
 const devIcon = t => ({ Computer: '💻', Smartphone: '📱', Speaker: '🔊', TV: '📺', Tablet: '📱' }[t] || '🎵');
+let disc = LS.get('discover', null);              // {tracks, at, src, label, stats, playlist}
 let pendingTrack = null, pendingPos = null;   // Song, der nach Rückkehr aus der Spotify-App starten soll
 async function fetchDevices() {
   if (demo) { devices = [{ id: 'iph', name: 'iPhone (Demo)', type: 'Smartphone', is_active: true }, { id: 'box', name: 'Wohnzimmer (Demo)', type: 'Speaker' }]; return devices; }
@@ -489,6 +492,7 @@ const ctrlHtml = tr => `
     </div>
   </div>`;
 function trackByUri(uri) {
+  if (view === 'discover' && disc) return disc.tracks.find(t => t.uri === uri) || null;
   if (view === 'result' || view === 'cleanup') { const T = view === 'cleanup' && cl ? cl.T : shown || tourney; const e = T && T.done && ranking(T).find(x => x.t.uri === uri); if (e) return e.t; }
   if (view === 'result' && shown) return null;
   if (!tourney) return null;
@@ -678,14 +682,14 @@ function startSwissKO(t) {
   Object.assign(t, { winners: [], idx: 0, out: [], seeded: true }, setupRound(seeded, true));
 }
 
-function startTourney() {
-  const p = pool();
+function startTourney(list, label, kind) {
+  const p = list || pool();
   if (p.length < 2) return toast('Zu wenige Songs für ein Battle.');
-  const size = sizeOf(p.length);
-  const picked = opts.mode === 'newest'
+  const size = list ? p.length : sizeOf(p.length);
+  const picked = list ? shuffle(p) : opts.mode === 'newest'
     ? p.slice().sort((a, b) => (b.ad || '').localeCompare(a.ad || '')).slice(0, size)
     : shuffle(p).slice(0, size);
-  const base = { size, idx: 0, winners: [], out: [], done: false, champion: null, label: opts.year === 'all' ? 'Alle Favoriten' : 'Favoriten ' + opts.year, startedAt: Date.now() };
+  const base = { size, idx: 0, winners: [], out: [], done: false, champion: null, label: label || (opts.year === 'all' ? 'Alle Favoriten' : 'Favoriten ' + opts.year), kind: kind || 'liked', startedAt: Date.now() };
   if (opts.format === 'swiss') {
     const players = {};
     picked.forEach(t => players[t.id] = { t, pts: 0, w: 0, l: 0, opp: [], bye: 0, rnd: Math.random() });
@@ -821,7 +825,7 @@ function startRefine(k, f) {
     ? { t: e.t, w: 0, l: 0, beat: [], prev: i + 1 }
     : { t: e.t, pts: 0, w: 0, l: 0, opp: [], bye: 0, rnd: i + 1, prev: i + 1 });
   const parent = { startedAt: src.startedAt, k, label: src.label, rest: r.slice(k).map(e => ({ t: e.t, place: Math.max(e.place, k + 1), info: e.info })) };
-  const base = { size: src.size, idx: 0, winners: [], out: [], done: false, champion: null, label: src.label, startedAt: Date.now(), players, parent, played: 0 };
+  const base = { size: src.size, idx: 0, winners: [], out: [], done: false, champion: null, label: src.label, kind: src.kind || 'liked', startedAt: Date.now(), players, parent, played: 0 };
   if (f === 'rr') {
     const pairs = rrSchedule(Object.keys(players));
     tourney = Object.assign(base, { format: 'rr', pairs, total: pairs.length, rrRounds: k % 2 ? k : k - 1 });
@@ -958,10 +962,10 @@ async function libraryChange(method, tracks) {
     }
   }
 }
-function needScope() {
-  if (canModify()) return false;
-  if (confirm('Zum Entfernen braucht Songbattle einmalig die Erlaubnis, deine Lieblingssongs zu ändern. Jetzt bei Spotify neu anmelden? Deine Ergebnisse bleiben erhalten.')) {
-    LS.set('afterLogin', { cleanup: cl.T.startedAt }); archiveResult(cl.T); login();
+function needScope(ok = canModify(), after = cl ? { cleanup: cl.T.startedAt } : {}) {
+  if (ok) return false;
+  if (confirm('Dafür braucht Songbattle einmalig eine zusätzliche Erlaubnis von Spotify (Lieblingssongs ändern, Playlist anlegen). Jetzt bei Spotify neu anmelden? Deine Ergebnisse bleiben erhalten.')) {
+    LS.set('afterLogin', after); if (cl) archiveResult(cl.T); login();
   }
   return true;
 }
@@ -992,6 +996,169 @@ async function clRestore(i) {
     toast(`${x.tracks.length} Songs wiederhergestellt`);
   } catch (e) { errToast(e); }
   view = 'cleanup'; render();
+}
+
+// ---------- Entdecken: neue Songs passend zum Ranking ----------
+// Jeder Song der Rangliste gibt seinen Künstlern Punkte: Platz 1 = +1, letzter Platz = −1 (linear).
+// Gesucht wird bei den Künstlern mit den meisten Punkten (Stufe 1) und bei Künstlern, mit denen sie
+// zusammenarbeiten (Stufe 2, schwächer gewichtet). Bekannte und entfernte Songs werden ausgelassen.
+const artistsOf = t => t.as && t.as.length ? t.as : String(t.a || '').split(', ').filter(Boolean);
+const normKey = (n, a) => String(n || '').toLowerCase().replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, '').trim() + '|' + String(a || '').toLowerCase().split(',')[0].trim();
+function tasteProfile(T) {
+  const r = ranking(T), n = r.length, sc = {}, disp = {};
+  r.forEach(e => {
+    const w = n > 1 ? 1 - 2 * (e.place - 1) / (n - 1) : 1;
+    artistsOf(e.t).forEach((name, i) => { const k = name.toLowerCase(); sc[k] = (sc[k] || 0) + w * (i ? .6 : 1); disp[k] = name; });
+  });
+  return { sc, disp, ranked: r };
+}
+async function pmap(items, n, fn) {
+  const res = []; let i = 0;
+  await Promise.all(Array.from({ length: n }, async () => {
+    while (i < items.length) { const k = i++; try { res[k] = await fn(items[k], k); } catch (e) { if (e && e.auth) throw e; res[k] = null; } }
+  }));
+  return res;
+}
+let searchErr = null;
+function demoSearch(name) {
+  const h = [...name].reduce((s, c) => s * 31 + c.charCodeAt(0) >>> 0, 7);
+  const words = ['Afterglow', 'Satellite', 'Runaway', 'Horizon', 'Gravity', 'Paradise', 'Static', 'Comet', 'Mirage', 'Nightfall'];
+  return Array.from({ length: 12 }, (_, i) => ({ id: `dnew${h % 9999}_${i}`, uri: `spotify:track:dnew${h % 9999}_${i}`, name: `${words[(h + i) % 10]} ${['Love', 'Run', 'Sky', 'Bloom'][i % 4]}`,
+    artists: [{ name }].concat(i % 3 === 0 ? [{ name: ['Aria Lux', 'Kenzo Ray', 'Mellow Fox', 'Indigo Vale', 'Sol Mira'][(h + i) % 5] }] : []), album: { name: 'Demo-Album', images: [] }, duration_ms: 180000 + i * 7000 }));
+}
+async function searchArtistTracks(name) {
+  if (demo) { await sleep(20); return demoSearch(name); }
+  const q = encodeURIComponent(`artist:"${name}"`), out = [];
+  for (const off of [0, 10]) {
+    let j;
+    try { j = await api(`/search?q=${q}&type=track&limit=10&offset=${off}&market=from_token`); }
+    catch (e) {
+      if (e.auth) throw e;
+      searchErr = e;
+      if (off === 0) { try { j = await api(`/search?q=${q}&type=track&limit=5&market=from_token`); } catch { return out; } }
+      else return out;
+    }
+    const items = (j && j.tracks && j.tracks.items) || [];
+    out.push(...items);
+    if (items.length < 10) break;
+  }
+  return out;
+}
+async function discover(T, target = 128) {
+  if (!T || !T.done) return;
+  archiveResult(T);
+  view = 'loading'; render('Dein Geschmacksprofil wird berechnet …');
+  const msg = m => { const el = $('#loadmsg'); if (el) el.textContent = m; };
+  searchErr = null;
+  try {
+    const { sc, disp, ranked } = tasteProfile(T);
+    const known = new Set(), knownKey = new Set();
+    [...((library && library.tracks) || []), ...ranked.map(e => e.t), ...LS.get('removed', []).flatMap(x => x.tracks)]
+      .forEach(t => { known.add(t.id); knownKey.add(normKey(t.n, t.a)); });
+    const lvl1 = Object.keys(sc).filter(k => sc[k] > 0).sort((a, b) => sc[b] - sc[a]).slice(0, 45);
+    const collab = {}, collabFrom = {}, cand = {};
+    const add = (raw, lv, why) => {
+      if (!raw || !raw.id || raw.is_local || raw.is_playable === false || known.has(raw.id)) return;
+      const t = slim(raw), key = normKey(t.n, t.a);
+      if (knownKey.has(key)) return;
+      const vals = artistsOf(t).map(x => x.toLowerCase()).map(k => k in sc ? sc[k] : (collab[k] || 0));
+      if (vals.some(v => v < -1)) return;                      // Künstler, die du eher schwach bewertet hast
+      const sorted = vals.slice().sort((a, b) => b - a);
+      let sco = (sorted[0] || 0) + .3 * sorted.slice(1).reduce((x, y) => x + Math.max(0, y), 0);
+      if (sco <= 0) return;
+      if (raw.popularity != null) sco *= .6 + raw.popularity / 250;
+      if (!cand[key] || cand[key].s < sco) cand[key] = { t, s: sco, why, lv };
+    };
+    let done = 0;
+    const match = (list, k) => (list || []).filter(x => (x.artists || []).some(a => a.name.toLowerCase() === k));
+    const hits1 = await pmap(lvl1, 4, async k => { const r = match(await searchArtistTracks(disp[k]), k); msg(`Suche bei deinen Lieblingskünstlern … ${++done}/${lvl1.length}`); return r; });
+    lvl1.forEach((k, i) => (hits1[i] || []).forEach(x => (x.artists || []).forEach(a => {
+      const n = a.name.toLowerCase();
+      if (n in sc) return;
+      if ((collab[n] || 0) < sc[k] * .45) { collab[n] = sc[k] * .45; collabFrom[n] = disp[k]; }
+      disp[n] = a.name;
+    })));
+    lvl1.forEach((k, i) => (hits1[i] || []).forEach(x => add(x, 1, `weil du ${disp[k]} magst`)));
+    const lvl2 = Object.keys(collab).sort((a, b) => collab[b] - collab[a]).slice(0, 30);
+    done = 0;
+    const hits2 = await pmap(lvl2, 4, async k => { const r = match(await searchArtistTracks(disp[k]), k); msg(`Suche bei ähnlichen Künstlern … ${++done}/${lvl2.length}`); return r; });
+    lvl2.forEach((k, i) => (hits2[i] || []).forEach(x => add(x, 2, `neu: ${disp[k]} (arbeitet mit ${collabFrom[k]})`)));
+    // Auswahl: höchste Passung, max. 4 Songs pro Künstler, etwa jeder 4. Platz für neue Künstler (Stufe 2)
+    const all = Object.values(cand).sort((a, b) => b.s - a.s);
+    const L1 = all.filter(c => c.lv === 1), L2 = all.filter(c => c.lv === 2);
+    const per = {}, pick = [], used = new Set();
+    const take = (list, cap) => { for (const c of list) { if (used.has(c)) continue; const pa = (artistsOf(c.t)[0] || '').toLowerCase(); if ((per[pa] || 0) >= cap) continue; per[pa] = (per[pa] || 0) + 1; used.add(c); pick.push(c); return true; } return false; };
+    for (let slot = 0; pick.length < target; slot++) {
+      const a = slot % 4 === 3 ? [L2, L1] : [L1, L2];
+      if (!take(a[0], 4) && !take(a[1], 4) && !take(all, 99)) break;
+    }
+    if (!pick.length) throw searchErr || new Error('Keine passenden neuen Songs gefunden.');
+    disc = { tracks: pick.map(c => Object.assign(c.t, { why: c.why })), at: Date.now(), src: T.startedAt, label: T.label, stats: { a1: lvl1.length, a2: lvl2.length, found: all.length } };
+    LS.set('discover', disc);
+    view = 'discover'; render();
+    if (pick.length < target) toast(`Nur ${pick.length} passende neue Songs gefunden.`);
+  } catch (e) { view = 'result'; render(); errToast(e); }
+}
+function renderDiscover() {
+  const d = disc;
+  app.innerHTML = `
+    <div class="top"><button class="icon-btn" data-act="home" aria-label="Zurück">←</button><div class="logo">🔍 Entdecken</div><span style="width:44px"></span></div>
+    <div class="panel small"><b>${d.tracks.length} neue Songs</b>, passend zu deinem Ranking („${esc(d.label)}“). Ausgewählt nach deinen ${d.stats.a1} bestbewerteten Künstlern, dazu Künstler, mit denen sie zusammenarbeiten. Songs aus deinen Lieblingssongs sind nicht dabei.</div>
+    <button class="btn primary" data-act="discstart">⚔️ Battle mit diesen ${d.tracks.length} Songs</button>
+    <button class="btn" data-act="discplaylist">${d.playlist ? '✓ Als Playlist gespeichert – nochmal speichern' : '💾 Als Spotify-Playlist speichern'}</button>
+    ${d.playlist && d.playlist.url ? `<a class="btn ghost" href="${esc(d.playlist.url)}" target="_blank" rel="noopener" style="text-align:center;text-decoration:none">In Spotify öffnen ↗</a>` : ''}
+    <button class="btn ghost" data-act="discredo">↻ Neu suchen</button>
+    <div class="panel" style="padding:6px 14px"><ul class="list">${d.tracks.map((t, i) => `
+      <li><span class="rk">${i + 1}.</span>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}<br>${esc(t.why || '')}</div></div>
+      <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button></li>`).join('')}</ul></div>`;
+  if (miniTrack && pb && pb.uri === miniTrack.uri) setMini(miniTrack); else miniTrack = null;
+  updatePlaying(); updateProgress();
+}
+async function saveDiscoverPlaylist() {
+  if (!disc) return;
+  if (needScope(canPlaylist(), { discover: true })) return;
+  const name = `Songbattle Entdecken ${fmtDate(Date.now())}`;
+  if (!confirm(`Private Playlist „${name}“ mit ${disc.tracks.length} Songs in deinem Spotify-Konto anlegen?`)) return;
+  view = 'loading'; render('Playlist wird angelegt …');
+  try {
+    let pl = { id: 'demo', external_urls: {} };
+    if (!demo) {
+      const body = { name, public: false, description: `${disc.tracks.length} neue Songs passend zu meinem Songbattle-Ranking` };
+      try { pl = await api('/me/playlists', { method: 'POST', body }); }
+      catch (e) { if (e.auth) throw e; const me = await api('/me'); pl = await api(`/users/${encodeURIComponent(me.id)}/playlists`, { method: 'POST', body }); }
+      const uris = disc.tracks.map(t => t.uri);
+      for (let i = 0; i < uris.length; i += 100) {
+        const chunk = uris.slice(i, i + 100);
+        try { await api(`/playlists/${pl.id}/items`, { method: 'POST', body: { uris: chunk } }); }
+        catch (e) { if (e.auth) throw e; await api(`/playlists/${pl.id}/tracks`, { method: 'POST', body: { uris: chunk } }); }
+      }
+    } else await sleep(300);
+    disc.playlist = { id: pl.id, url: (pl.external_urls || {}).spotify || '' }; LS.set('discover', disc);
+    toast(`Playlist „${name}“ angelegt`);
+  } catch (e) { errToast(e); }
+  view = 'discover'; render();
+}
+function openAddSheet() {
+  const T = shown || tourney; if (!T || !T.done) return;
+  const n = ranking(T).length;
+  sheet(`<h2 style="margin-top:0">❤️ Zu Lieblingssongs hinzufügen</h2>
+    <p class="small muted" style="margin-top:0">Die besten Songs aus diesem Entdecken-Battle in deine Spotify-Lieblingssongs übernehmen.</p>
+    ${[3, 8, 16, 32].filter(k => k <= n).map(k => `<button class="dev" data-act="addtop" data-k="${k}"><span class="ic">❤️</span><span style="flex:1"><b>Top ${k}</b></span>›</button>`).join('')}
+    <button class="btn ghost" data-act="closesheet">Abbrechen</button>`);
+}
+async function addTop(k) {
+  const T = shown || tourney; if (!T) return;
+  const have = new Set(((library && library.tracks) || []).map(t => t.id));
+  const tracks = ranking(T).slice(0, k).map(e => e.t).filter(t => !have.has(t.id));
+  if (!tracks.length) return toast('Diese Songs sind schon in deinen Lieblingssongs.');
+  if (needScope(canModify(), {})) return;
+  if (!confirm(`${tracks.length} Songs zu deinen Spotify-Lieblingssongs hinzufügen?`)) return;
+  try {
+    await libraryChange('PUT', tracks);
+    const now = new Date().toISOString();
+    library.tracks.push(...tracks.map(t => Object.assign({}, t, { ad: now }))); LS.set('library', library);
+    toast(`${tracks.length} Songs zu deinen Lieblingssongs hinzugefügt ❤️`);
+  } catch (e) { errToast(e); }
 }
 
 // ---------- UI-Helfer ----------
@@ -1027,6 +1194,7 @@ function render(msg) {
   }
   if (view === 'settings') return renderSettings();
   if (view === 'cleanup' && cl) return renderCleanup();
+  if (view === 'discover' && disc) return renderDiscover();
   if (view === 'battle' && tourney && !tourney.done) return renderBattle();
   if (view === 'result' && (shown || (tourney && tourney.done))) return renderResult();
   if (!loggedIn() && !demo) return renderWelcome();
@@ -1092,6 +1260,7 @@ function renderHome() {
       <label class="switch"><input type="checkbox" data-act="autoplay" ${opts.autoplay ? 'checked' : ''}><span></span></label></div>
     <div style="margin-top:16px"><button class="btn primary" data-act="start">⚔️ Battle starten (${sizeOf(p)} Songs · ${duelsFor(sizeOf(p))} Duelle)</button></div>
     ` : `<button class="btn primary" data-act="reload">❤️ Lieblingssongs laden</button>`}
+    ${disc ? `<div class="panel row" data-act="opendisc" style="cursor:pointer"><div><b>🔍 Entdecken: ${disc.tracks.length} neue Songs</b><div class="small muted">passend zu „${esc(disc.label)}“ · ${fmtDate(disc.at)}</div></div><span class="muted">›</span></div>` : ''}
     ${results.length ? `<h2>Gespeicherte Ergebnisse</h2><div class="panel" style="padding:6px 14px"><ul class="list">${results.map((x, i) => `
       <li data-act="showresult" data-i="${i}" style="cursor:pointer">${cover(x.champion)}<div class="tx"><div><b>${esc(x.champion.n)}</b></div><div class="s">${esc(x.label)} · ${x.parent ? 'Top ' + x.parent.k + ' verfeinert' : x.size + ' Songs'} · ${fmtDate(x.startedAt)}</div></div><span class="muted">›</span></li>`).join('')}</ul></div>` : ''}
     ${hall.length ? `<h2>Hall of Fame</h2><div class="panel" style="padding:6px 14px"><ul class="list">${hall.slice(0, 10).map(h => `
@@ -1143,7 +1312,8 @@ const miniHtml = tr => `<div class="card mini" data-uri="${esc(tr.uri)}">
 function setMini(tr) {
   const T = shown || tourney;
   document.querySelectorAll('.mini, .mini-space').forEach(x => x.remove());
-  miniTrack = tr && T && T.champion && tr.uri !== T.champion.uri ? tr : null;
+  const champ = view === 'result' && T && T.champion;
+  miniTrack = tr && !(champ && tr.uri === champ.uri) ? tr : null;
   if (!miniTrack) return;
   app.insertAdjacentHTML('beforeend', '<div class="mini-space"></div>' + miniHtml(miniTrack));
   updatePlaying(); updateProgress();
@@ -1163,7 +1333,10 @@ function renderResult() {
     <div class="card" data-uri="${esc(c.uri)}" style="margin-top:12px">${ctrlHtml(c)}<div class="embed-host"></div></div>
     <button class="btn primary" data-act="refinesheet">🎯 Top-Songs genauer ranken</button>
     <button class="btn" data-act="share">📤 Ergebnis teilen</button>
-    <button class="btn ghost" data-act="cleanup">🧹 Schwache Songs aus Lieblingssongs entfernen</button>
+    ${T.kind === 'discover'
+      ? `<button class="btn" data-act="addsheet">❤️ Top-Songs zu Lieblingssongs hinzufügen</button>`
+      : `<button class="btn" data-act="discover">🔍 128 neue Songs nach diesem Ranking finden</button>
+    <button class="btn ghost" data-act="cleanup">🧹 Schwache Songs aus Lieblingssongs entfernen</button>`}
     <h2>Rangliste · ${r.length} Songs${fmtInfo}</h2>
     ${T.players && T.format === 'swiss' ? `<div class="hint" style="margin-bottom:8px">Die <b>Wertung</b> berücksichtigt, wie stark die Gegner waren: Eine Niederlage gegen einen Top-Song kostet wenig, ein Sieg gegen ihn bringt viel. Gegner: ✓ gewonnen, ✗ verloren, Zahl = deren Platz.${ratingsOf(T).estimated ? ' <b>*</b> Bei diesem älteren Ergebnis wurde nicht gespeichert, wer welches Duell gewann. ✓/✗ sind aus den Bilanzen sicher abgeleitet, „·“ ist offen und wird geschätzt.' : ''}</div>` : ''}
     <div class="panel" style="padding:6px 14px"><ul class="list">${r.map((e, i) => `
@@ -1233,6 +1406,13 @@ document.addEventListener('click', async e => {
     case 'seekrel': { const t = trackByUri(el.dataset.uri); if (!t) return; const base = pb && pb.uri === t.uri ? pbPos() : (opts.player === 'embed' ? 0 : startPos(t.d)); return seekTo(t, base + (+el.dataset.d)); }
     case 'share': return share();
     case 'refinesheet': return openRefineSheet();
+    case 'discover': { const T = shown || tourney; return discover(T); }
+    case 'opendisc': shown = null; view = 'discover'; return render();
+    case 'discstart': if (tourney && !tourney.done && !confirm('Das laufende Battle wird dabei ersetzt. Fortfahren?')) return; shown = null; return startTourney(disc.tracks.slice(), 'Entdecken', 'discover');
+    case 'discplaylist': return saveDiscoverPlaylist();
+    case 'discredo': { const T = LS.get('results', []).find(r => r.startedAt === disc.src); if (!T) return toast('Das Ausgangs-Ergebnis ist nicht mehr gespeichert.'); shown = T; return discover(T); }
+    case 'addsheet': return openAddSheet();
+    case 'addtop': closeSheet(); return addTop(+el.dataset.k);
     case 'cleanup': { const T = shown || tourney; if (T && T.done) { archiveResult(T); openCleanup(T); } return; }
     case 'clback': view = 'result'; return render();
     case 'clmode': cl.mode = el.dataset.v; clApply(); return render();

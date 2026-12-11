@@ -78,6 +78,23 @@ Im Schweizer System zählt nicht nur die Bilanz. Jeder Song bekommt eine **Wertu
 
 In der Rangliste am Ende hat jeder Song einen **▶**-Knopf. Tippst du darauf, erscheint unten ein Mini-Player mit Play/Pause, ±15 Sekunden und Spulleiste. Mit ✕ schließt du ihn.
 
+## Neue Songs entdecken
+
+Im Ergebnis tippst du auf **🔍 128 neue Songs nach diesem Ranking finden**. So geht Songbattle vor:
+
+1. Aus deiner Rangliste entsteht ein Geschmacksprofil: Künstler weit oben bekommen Pluspunkte, Künstler weit unten Minuspunkte.
+2. Bei deinen bestbewerteten Künstlern werden Songs gesucht, die noch nicht in deinen Lieblingssongs sind.
+3. Etwa jeder vierte Platz geht an **neue Künstler**, die mit deinen Favoriten zusammenarbeiten.
+
+Pro Künstler kommen höchstens 4 Songs in die Auswahl.
+
+Danach kannst du:
+- jeden Song mit ▶ anhören,
+- **⚔️ ein Battle mit den 128 Songs** spielen,
+- sie als **private Spotify-Playlist** speichern.
+
+Im Ergebnis des Entdecken-Battles übernimmst du mit **❤️ Top-Songs zu Lieblingssongs hinzufügen** die Gewinner direkt.
+
 ## Häufige Probleme
 
 | Meldung | Lösung |
