@@ -695,7 +695,9 @@ function startSwissKO(t) {
 
 function startTourney(list, label, kind) {
   if (list && kind === 'discover') {                           // keine Dopplungen im Entdecken-Battle
-    const d = dupIndex(); list = list.filter(t => d.find(t) ? false : (d.add(t), true));
+    const d = dupIndex(), no = dupIndex();
+    Object.values(tasteNo()).forEach(t => no.add(t));             // ausgeschlossene Songs nie wieder vorschlagen
+    list = list.filter(t => d.find(t) || no.find(t) ? false : (d.add(t), true));
     rememberDiscovered(list);
   }
   const p = list || pool();
@@ -727,15 +729,51 @@ function curPair(t) {
   if (inSwiss(t) || t.format === 'rr') { const [a, b] = t.pairs[t.idx]; return [t.players[a].t, t.players[b].t]; }
   return [t.entrants[t.idx * 2], t.entrants[t.idx * 2 + 1]];
 }
-function pick(side) {
+function pick(side, forfeit) {
   if (!tourney || tourney.done) return;
+  document.querySelectorAll('.card').forEach((c, i) => c.classList.add(i === side ? 'win' : 'lose'));
+  document.querySelectorAll('.win-btn, .nobtn').forEach(b => b.disabled = true);
+  undoStack.push(JSON.stringify(tourney));
+  applyPick(side, forfeit);
+  runForfeits();
+  LS.set('tourney', tourney);
+  setTimeout(() => {
+    if (!tourney) return;
+    stopEmbed();
+    view = tourney.done ? 'result' : 'battle'; render();
+    if (!tourney.done && opts.autoplay) play(curPair(tourney)[0]);
+  }, 320);
+}
+// Disqualifizierte Songs (im Battle aus dem Geschmacksprofil ausgeschlossen) verlieren jedes weitere Duell
+// automatisch. Diese kampflosen Siege fließen nicht in die Wertung (t.duels) ein.
+function runForfeits() {
+  const t = tourney; if (!t || t.done || !(t.dq && t.dq.length)) return;
+  const dq = new Set(t.dq);
+  for (let g = 0; g < 5000 && !t.done; g++) {
+    const [a, b] = curPair(t); if (!a || !b) break;
+    const da = dq.has(a.id), db = dq.has(b.id);
+    if (!da && !db) break;
+    applyPick(da && !db ? 1 : 0, true);
+  }
+}
+function disqualify(id) {
+  const t = tourney; if (!t || t.done) return;
+  const pair = curPair(t), side = pair.findIndex(x => x && x.id === id); if (side < 0) return;
+  const tr = pair[side], no = tasteNo(), wasNo = !!no[id];
+  no[id] = { id, n: tr.n, a: tr.a, as: artistsOf(tr), uri: tr.uri }; LS.set('tasteNo', no);
+  if (disc && disc.tracks.some(x => x.id === id)) { disc.tracks = disc.tracks.filter(x => x.id !== id); LS.set('discover', disc); }
+  const snap = JSON.stringify(Object.assign({}, t, wasNo ? {} : { _undoNo: id }));   // Rückgängig: Stand davor, Song wieder im Profil
+  t.dq = (t.dq || []).concat(id);
+  const c = document.querySelectorAll('.card')[side]; if (c) c.classList.add('tsno');
+  pick(1 - side, true);
+  undoStack[undoStack.length - 1] = snap;
+  toast(`„${tr.n}“ disqualifiziert und aus dem Geschmacksprofil ausgeschlossen`);
+}
+function applyPick(side, forfeit) {
   const t = tourney;
   const [a, b] = curPair(t);
   const w = side === 0 ? a : b, l = side === 0 ? b : a;
-  document.querySelectorAll('.card').forEach((c, i) => c.classList.add(i === side ? 'win' : 'lose'));
-  document.querySelectorAll('.win-btn').forEach(b => b.disabled = true);
-  undoStack.push(JSON.stringify(t));
-  (t.duels = t.duels || []).push([w.id, l.id]);   // jedes Duell: [Sieger, Verlierer]
+  if (!forfeit) (t.duels = t.duels || []).push([w.id, l.id]);   // jedes Duell: [Sieger, Verlierer]
   if (t.format !== 'ko') t.played++;
   if (t.format === 'rr') {
     const W = t.players[w.id], L = t.players[l.id];
@@ -763,17 +801,12 @@ function pick(side) {
       else Object.assign(t, { winners: [], idx: 0 }, setupRound(next, !!t.seeded));
     }
   }
-  LS.set('tourney', tourney);
-  setTimeout(() => {
-    if (!tourney) return;
-    stopEmbed();
-    view = tourney.done ? 'result' : 'battle'; render();
-    if (!tourney.done && opts.autoplay) play(curPair(tourney)[0]);
-  }, 320);
 }
 function undo() {
   if (!undoStack.length) return;
-  tourney = JSON.parse(undoStack.pop()); LS.set('tourney', tourney);
+  tourney = JSON.parse(undoStack.pop());
+  if (tourney._undoNo) { const no = tasteNo(); delete no[tourney._undoNo]; LS.set('tasteNo', no); delete tourney._undoNo; }
+  LS.set('tourney', tourney);
   view = 'battle'; render();
 }
 function saveChampion() {
@@ -855,7 +888,13 @@ function startRefine(k, f) {
 }
 const rec = p => `${p.w}–${p.l}${p.bye ? ' (Freilos)' : ''}`;
 function ranking(t = shown || tourney) {
-  const res = rankCore(t);
+  let res = rankCore(t);
+  if (t.dq && t.dq.length) {
+    const dq = new Set(t.dq), keep = res.filter(e => !dq.has(e.t.id)), out = res.filter(e => dq.has(e.t.id));
+    const pl = keep.map(e => e.place);
+    res = keep.map(e => Object.assign({}, e, { place: 1 + pl.filter(p => p < e.place).length }))
+      .concat(out.map(e => Object.assign({}, e, { place: keep.length + 1, info: '🚫 disqualifiziert' })));
+  }
   if (t.parent) res.push(...t.parent.rest);
   return res;
 }
@@ -1161,7 +1200,8 @@ async function discover(T, target = 128, allRes = false) {
   try {
     const { sc, disp, ranked } = allRes ? tasteProfileAll() : tasteProfile(T);
     const known = new Set(), knownDup = dupIndex();
-    [...((library && library.tracks) || []), ...ranked.map(e => e.t), ...LS.get('removed', []).flatMap(x => x.tracks)]
+    // bekannt = nie vorschlagen: Lieblingssongs, gespielte, entfernte und ausgeschlossene (🚫) Songs, auch als andere Version
+    [...((library && library.tracks) || []), ...ranked.map(e => e.t), ...LS.get('removed', []).flatMap(x => x.tracks), ...Object.values(tasteNo())]
       .forEach(t => { known.add(t.id); knownDup.add(t); });
     LS.get('discSeen', []).forEach(k => { const [n, a] = k.split('|'); knownDup.add({ n, as: (a || '').split(',') }); });
     const candDup = dupIndex();
@@ -1438,7 +1478,7 @@ function renderBattle() {
       </div>
       ${ctrlHtml(tr)}
       <div class="embed-host"></div>
-      <div class="pickrow"><button class="win-btn" data-act="pick" data-side="${side}">👑 Weiter</button><button class="nobtn" data-act="battleno" data-id="${esc(tr.id)}" aria-label="Aus Geschmacksprofil ausschließen">🚫</button></div>
+      <div class="pickrow"><button class="win-btn" data-act="pick" data-side="${side}">👑 Weiter</button><button class="nobtn" data-act="battleno" data-id="${esc(tr.id)}" aria-label="Disqualifizieren und aus Geschmacksprofil ausschließen">🚫</button></div>
     </div>`;
   app.innerHTML = `
     <div class="top">
@@ -1570,11 +1610,7 @@ document.addEventListener('click', async e => {
     case 'adtop': return adSelectTop(+el.dataset.k);
     case 'battleno': {
       const id = el.dataset.id, tr = tourney && curPair(tourney).find(x => x && x.id === id); if (!tr) return;
-      const no = tasteNo(), on = !no[id];
-      if (on) no[id] = { id, n: tr.n, a: tr.a, as: artistsOf(tr), uri: tr.uri }; else delete no[id];
-      LS.set('tasteNo', no);
-      const c = el.closest('.card'); if (c) c.classList.toggle('tsno', on);
-      return toast(on ? `„${tr.n}“ aus dem Geschmacksprofil ausgeschlossen` : `„${tr.n}“ wieder im Geschmacksprofil`);
+      return disqualify(id);
     }
     case 'taste': return openTaste(shown || tourney);
     case 'disctaste': { const res = LS.get('results', []); return openTaste(res.find(r => r.startedAt === disc.src) || res.find(r => r.done && r.kind !== 'discover')); }

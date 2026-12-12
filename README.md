@@ -92,7 +92,7 @@ Pro Künstler kommen höchstens 4 Songs in die Auswahl.
 
 **🧭 Geschmacksprofil anpassen** (im Ergebnis und unter Entdecken): Hake Songs an (🚫), die nicht als Vorbild dienen sollen. Sie zählen dann wie ein letzter Platz. Ihre Künstler werden nicht mehr gesucht und eher aussortiert. Über das Suchfeld findest du Songs schnell. Die Auswahl gilt für alle künftigen Suchen, deine Lieblingssongs und das Ranking ändern sich dadurch nicht. **🔍 Mit diesem Profil neue Songs finden** startet sofort eine neue Suche.
 
-Schon **während eines Battles** geht das: Der 🚫-Knopf neben „👑 Weiter“ schließt den Song aus dem Geschmacksprofil aus (Titel wird durchgestrichen), ein zweiter Tipp nimmt ihn wieder auf. Das Battle selbst ändert sich dadurch nicht, der Song kann trotzdem gewinnen.
+Schon **während eines Battles** geht das: Der 🚫-Knopf neben „👑 Weiter“ **disqualifiziert** den Song. Er verliert das Duell sofort, verliert auch alle weiteren Duelle kampflos (du siehst sie gar nicht mehr) und landet als „🚫 disqualifiziert“ auf dem letzten Platz. Kampflose Siege zählen nicht in die Wertung. Gleichzeitig wird er aus dem Geschmacksprofil ausgeschlossen und **nie wieder als neuer Song vorgeschlagen**, auch nicht als Remix oder andere Version. **↶ Rückgängig** hebt die Disqualifikation und den Ausschluss wieder auf.
 
 Danach kannst du:
 - jeden Song mit ▶ anhören,
