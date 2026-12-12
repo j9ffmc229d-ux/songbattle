@@ -84,11 +84,11 @@ Im Ergebnis tippst du auf **🔍 128 neue Songs nach diesem Ranking finden**. Od
 
 So geht Songbattle vor:
 
-1. Aus deiner Rangliste entsteht ein Geschmacksprofil: Künstler weit oben bekommen Pluspunkte, Künstler weit unten Minuspunkte.
-2. Bei deinen bestbewerteten Künstlern werden Songs gesucht, die noch nicht in deinen Lieblingssongs sind.
-3. Etwa jeder vierte Platz geht an **neue Künstler**, die mit deinen Favoriten zusammenarbeiten.
-
-Pro Künstler kommen höchstens 4 Songs in die Auswahl.
+1. Aus deinen Ranglisten entsteht ein Geschmacksprofil: Künstler weit oben bekommen Pluspunkte, Künstler weit unten Minuspunkte.
+2. Von deinen Top-Künstlern aus wächst ein **Künstler-Netz**: Künstler, mit denen sie zusammenarbeiten (und deren Partner), Remixer ihrer Songs und, falls Spotify sie liefert, Künstler aus denselben Genres. Je weiter weg, desto schwächer die Gewichtung.
+3. **Etwa die Hälfte** der 128 Songs stammt von Künstlern, die noch nicht in deinen Lieblingssongs sind (höchstens 2 Songs pro neuem, 3 pro bekanntem Künstler).
+4. Neue Künstler, die dir im Entdecken-Battle gefallen, werden selbst zum Ausgangspunkt. Das Netz lernt also mit.
+5. Jede Suche blättert bei Spotify weiter, Gespieltes fällt raus. So gehen die Songs nicht aus.
 
 **🧭 Geschmacksprofil anpassen** (im Ergebnis und unter Entdecken): Hake Songs an (🚫), die nicht als Vorbild dienen sollen. Sie zählen dann wie ein letzter Platz. Ihre Künstler werden nicht mehr gesucht und eher aussortiert. Über das Suchfeld findest du Songs schnell. Die Auswahl gilt für alle künftigen Suchen, deine Lieblingssongs und das Ranking ändern sich dadurch nicht. **🔍 Mit diesem Profil neue Songs finden** startet sofort eine neue Suche.
 
