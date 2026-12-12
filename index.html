@@ -694,6 +694,10 @@ function startSwissKO(t) {
 }
 
 function startTourney(list, label, kind) {
+  if (list && kind === 'discover') {                           // keine Dopplungen im Entdecken-Battle
+    const d = dupIndex(); list = list.filter(t => d.find(t) ? false : (d.add(t), true));
+    rememberDiscovered(list);
+  }
   const p = list || pool();
   if (p.length < 2) return toast('Zu wenige Songs für ein Battle.');
   const size = list ? p.length : sizeOf(p.length);
@@ -1014,6 +1018,26 @@ async function clRestore(i) {
 // Gesucht wird bei den Künstlern mit den meisten Punkten (Stufe 1) und bei Künstlern, mit denen sie
 // zusammenarbeiten (Stufe 2, schwächer gewichtet). Bekannte und entfernte Songs werden ausgelassen.
 const artistsOf = t => t.as && t.as.length ? t.as : String(t.a || '').split(', ').filter(Boolean);
+// Dopplungen erkennen: gleicher Titel (ohne Remix/Live/Edit/feat./Klammern, Akzente, Satzzeichen)
+// und mindestens ein gemeinsamer Künstler = derselbe Song, auch bei anderer ID oder Künstler-Reihenfolge.
+const normTitle = n => String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  .replace(/\s*[\(\[][^\)\]]*[\)\]]/g, ' ').replace(/\s+[-–—]\s+.*$/, '').replace(/\s(feat|ft|featuring|with)\.?\s.*$/, '')
+  .replace(/&/g, ' and ').replace(/[^a-z0-9\u00c0-\uffff]+/g, ' ').trim();
+const normArtist = a => String(a || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9\u00c0-\uffff]+/g, '');
+function dupIndex() {
+  const m = new Map();
+  const arts = t => artistsOf(t).map(normArtist).filter(Boolean);
+  return {
+    find(t) { const l = m.get(normTitle(t.n)); if (!l) return null; const a = arts(t); return l.find(x => x.a.some(y => a.includes(y))) || null; },
+    add(t, val) { const k = normTitle(t.n); if (!k) return; if (!m.has(k)) m.set(k, []); m.get(k).push({ a: arts(t), val }); },
+  };
+}
+// Alle Songs, die je in einem Entdecken-Battle waren (bleibt auch, wenn alte Ergebnisse aus dem Speicher fallen)
+function rememberDiscovered(tracks) {
+  const seen = LS.get('discSeen', []), have = new Set(seen);
+  tracks.forEach(t => { const k = normTitle(t.n) + '|' + artistsOf(t).map(normArtist).join(','); if (!have.has(k)) { have.add(k); seen.push(k); } });
+  try { LS.set('discSeen', seen.slice(-4000)); } catch {}
+}
 const normKey = (n, a) => String(n || '').toLowerCase().replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, '').trim() + '|' + String(a || '').toLowerCase().split(',')[0].trim();
 // Songs, die du im Geschmacksprofil ausgeschlossen hast, zählen wie ein letzter Platz (−1):
 // ihre Künstler werden dann nicht mehr gesucht und eher aussortiert. Gilt für alle künftigen Suchen.
@@ -1136,22 +1160,26 @@ async function discover(T, target = 128, allRes = false) {
   searchErr = null;
   try {
     const { sc, disp, ranked } = allRes ? tasteProfileAll() : tasteProfile(T);
-    const known = new Set(), knownKey = new Set();
+    const known = new Set(), knownDup = dupIndex();
     [...((library && library.tracks) || []), ...ranked.map(e => e.t), ...LS.get('removed', []).flatMap(x => x.tracks)]
-      .forEach(t => { known.add(t.id); knownKey.add(normKey(t.n, t.a)); });
+      .forEach(t => { known.add(t.id); knownDup.add(t); });
+    LS.get('discSeen', []).forEach(k => { const [n, a] = k.split('|'); knownDup.add({ n, as: (a || '').split(',') }); });
+    const candDup = dupIndex();
     const lvl1 = Object.keys(sc).filter(k => sc[k] > 0).sort((a, b) => sc[b] - sc[a]).slice(0, 45);
     const collab = {}, collabFrom = {}, cand = {};
     const add = (raw, lv, why) => {
       if (!raw || !raw.id || raw.is_local || raw.is_playable === false || known.has(raw.id)) return;
-      const t = slim(raw), key = normKey(t.n, t.a);
-      if (knownKey.has(key)) return;
+      const t = slim(raw);
+      if (knownDup.find(t)) return;                            // schon bekannt/gespielt, auch als andere Version
       const vals = artistsOf(t).map(x => x.toLowerCase()).map(k => k in sc ? sc[k] : (collab[k] || 0));
       if (vals.some(v => v < -1)) return;                      // Künstler, die du eher schwach bewertet hast
       const sorted = vals.slice().sort((a, b) => b - a);
       let sco = (sorted[0] || 0) + .3 * sorted.slice(1).reduce((x, y) => x + Math.max(0, y), 0);
       if (sco <= 0) return;
       if (raw.popularity != null) sco *= .6 + raw.popularity / 250;
-      if (!cand[key] || cand[key].s < sco) cand[key] = { t, s: sco, why, lv };
+      const same = candDup.find(t);                            // gleiche Song-Version schon unter den Kandidaten
+      if (same) { const c = cand[same.val]; if (c.s < sco) cand[same.val] = { t, s: sco, why, lv }; return; }
+      const key = t.id; candDup.add(t, key); cand[key] = { t, s: sco, why, lv };
     };
     let done = 0;
     const match = (list, k) => (list || []).filter(x => (x.artists || []).some(a => a.name.toLowerCase() === k));
@@ -1176,7 +1204,7 @@ async function discover(T, target = 128, allRes = false) {
       const a = slot % 4 === 3 ? [L2, L1] : [L1, L2];
       if (!take(a[0], 4) && !take(a[1], 4) && !take(all, 99)) break;
     }
-    if (!pick.length) throw searchErr || new Error('Keine passenden neuen Songs gefunden.');
+    if (!pick.length) throw searchErr || new Error('Keine weiteren neuen Songs gefunden – alle passenden hast du schon gespielt oder in deinen Lieblingssongs.');
     disc = { tracks: pick.map(c => Object.assign(c.t, { why: c.why })), at: Date.now(), src: allRes ? 'all' : T.startedAt, label: allRes ? 'alle bisherigen Ergebnisse' : T.label, stats: { a1: lvl1.length, a2: lvl2.length, found: all.length } };
     LS.set('discover', disc);
     view = 'discover'; render();

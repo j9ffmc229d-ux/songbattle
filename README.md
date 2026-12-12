@@ -80,7 +80,7 @@ In der Rangliste am Ende hat jeder Song einen **▶**-Knopf. Tippst du darauf, e
 
 ## Neue Songs entdecken
 
-Im Ergebnis tippst du auf **🔍 128 neue Songs nach diesem Ranking finden**. Oder direkt auf der **Startseite: ⚔️ 128 neue Songs spielen**. Das nutzt **alle bisherigen Ergebnisse** zusammen (Lieblingssongs-, Entdecken- und verfeinerte Battles, Verfeinerungen zählen doppelt; ausgeschlossene Songs zählen negativ; schon gespielte Songs kommen nicht noch einmal) und startet das Battle sofort.
+Im Ergebnis tippst du auf **🔍 128 neue Songs nach diesem Ranking finden**. Oder direkt auf der **Startseite: ⚔️ 128 neue Songs spielen**. Das nutzt **alle bisherigen Ergebnisse** zusammen (Lieblingssongs-, Entdecken- und verfeinerte Battles, Verfeinerungen zählen doppelt; ausgeschlossene Songs zählen negativ; schon gespielte Songs kommen nicht noch einmal, auch nicht als andere Version wie Remix, Live, Sped up oder feat.-Variante) und startet das Battle sofort.
 
 So geht Songbattle vor:
 
