@@ -572,8 +572,8 @@ function setupRound(players, keepOrder) {
 // Sieg = 1 Punkt. Bei ungerader Anzahl bekommt ein Song pro Runde ein Freilos (= 1 Punkt).
 // Gleichstand wird über die Buchholz-Wertung (Summe der Punkte aller Gegner) aufgelöst.
 function swissPair(t) {
-  const P = t.players;
-  const order = shuffle(Object.keys(P)).sort((a, b) => P[b].pts - P[a].pts);
+  const P = t.players, dq = new Set(t.dq || []);
+  const order = shuffle(Object.keys(P).filter(id => !dq.has(id))).sort((a, b) => P[b].pts - P[a].pts);
   t.byeId = null;
   if (order.length % 2) {
     let bi = -1;
@@ -682,12 +682,14 @@ function bracketOrder(n) {
   return s;
 }
 function startSwissKO(t) {
-  const st = swissStandings(t);
+  const dq = new Set(t.dq || []), st = swissStandings(t).filter(x => !dq.has(x.id));
   t.phase = 'ko';
   t.seeds = st.map(x => x.id);
   if (!t.cut) {                                  // keine Endrunde: Vorrunde entscheidet
     t.done = true; t.champion = t.players[st[0].id].t; return;
   }
+  if (st.length < 2) { t.done = true; t.champion = t.players[(st[0] || swissStandings(t)[0]).id].t; return; }
+  if (st.length < t.cut) t.cut = Math.max(2, 2 ** Math.floor(Math.log2(st.length)));
   const top = st.slice(0, t.cut).map(x => t.players[x.id].t);
   const seeded = bracketOrder(t.cut).map(seed => top[seed - 1]);
   Object.assign(t, { winners: [], idx: 0, out: [], seeded: true }, setupRound(seeded, true));
@@ -756,6 +758,44 @@ function runForfeits() {
     applyPick(da && !db ? 1 : 0, true);
   }
 }
+// Songs, die (z. B. im Geschmacksprofil) ausgeschlossen wurden, verschwinden sofort aus dem laufenden Battle –
+// es rückt kein anderer Song nach. Ihre restlichen Duelle entfallen.
+function tourneyIds(t) {
+  if (t.players) return Object.keys(t.players);
+  return (t.entrants || []).slice(t.idx * 2).concat(t.winners || [], t.byes || []).map(x => x && x.id).filter(Boolean);
+}
+function syncDq() {
+  const t = tourney; if (!t || t.done) return;
+  const no = tasteNo(), have = new Set(t.dq || []);
+  const add = tourneyIds(t).filter(id => no[id] && !have.has(id));
+  if (!add.length) return;
+  t.dq = (t.dq || []).concat(add);
+  if (inSwiss(t)) dropFromRound(t);
+  runForfeits(); fixTotal(t);
+  LS.set('tourney', t);
+  toast(add.length === 1 ? 'Ausgeschlossener Song aus dem Battle genommen' : `${add.length} ausgeschlossene Songs aus dem Battle genommen`);
+}
+// Schweizer Runde: Paare mit Disqualifizierten entfallen; der Gegner bekommt ein Freilos (Punkt ohne Duell)
+function dropFromRound(t) {
+  const dq = new Set(t.dq || []), P = t.players;
+  const rest = t.pairs.slice(t.idx), keep = [];
+  for (const pr of rest) {
+    const da = dq.has(pr[0]), db = dq.has(pr[1]);
+    if (!da && !db) { keep.push(pr); continue; }
+    [pr[0], pr[1]].forEach(id => { if (!dq.has(id)) { const p = P[id]; p.bye++; p.pts++; p.w++; } });
+  }
+  t.pairs = t.pairs.slice(0, t.idx).concat(keep);
+  if (t.idx >= t.pairs.length) {
+    if (t.round >= t.rounds) { startSwissKO(t); if (t.done) saveChampion(); }
+    else { t.round++; swissPair(t); }
+  }
+}
+// Fortschritt: noch ausstehende Duelle ohne die Disqualifizierten neu schätzen
+function fixTotal(t) {
+  if (!inSwiss(t)) return;
+  const n = Object.keys(t.players).length - (t.dq || []).length;
+  t.total = t.played + (t.pairs.length - t.idx) + Math.floor(n / 2) * (t.rounds - t.round) + Math.max(0, (t.cut || 0) - 1);
+}
 function disqualify(id) {
   const t = tourney; if (!t || t.done) return;
   const pair = curPair(t), side = pair.findIndex(x => x && x.id === id); if (side < 0) return;
@@ -767,6 +807,7 @@ function disqualify(id) {
   const c = document.querySelectorAll('.card')[side]; if (c) c.classList.add('tsno');
   pick(1 - side, true);
   undoStack[undoStack.length - 1] = snap;
+  fixTotal(tourney); LS.set('tourney', tourney);
   toast(`„${tr.n}“ disqualifiziert und aus dem Geschmacksprofil ausgeschlossen`);
 }
 function applyPick(side, forfeit) {
@@ -867,18 +908,26 @@ function startRefine(k, f) {
   const src = shown || tourney; if (!src || !src.done) return;
   if (tourney && !tourney.done && tourney !== src && !confirm('Das laufende Battle wird dabei ersetzt. Fortfahren?')) return;
   archiveResult(src);
-  const r = ranking(src), top = r.slice(0, k);
+  const r = ranking(src), no = tasteNo(), dq = new Set(src.dq || []);
+  const isOut = e => no[e.t.id] || dq.has(e.t.id);
+  const top = r.slice(0, k).filter(e => !isOut(e)), gone = r.slice(0, k).filter(isOut);
+  if (top.length < 2) return toast('Zu wenige Songs übrig – zu viele davon sind ausgeschlossen.');
+  if (gone.length) toast(`${gone.length} ausgeschlossene${gone.length === 1 ? 'r Song wird' : ' Songs werden'} nicht mitverfeinert`);
   const players = {};
   top.forEach((e, i) => players[e.t.id] = f === 'rr'
     ? { t: e.t, w: 0, l: 0, beat: [], prev: i + 1 }
     : { t: e.t, pts: 0, w: 0, l: 0, opp: [], bye: 0, rnd: i + 1, prev: i + 1 });
-  const parent = { startedAt: src.startedAt, k, label: src.label, rest: r.slice(k).map(e => ({ t: e.t, place: Math.max(e.place, k + 1), info: e.info })) };
+  const kk = top.length, later = r.slice(k).filter(e => !isOut(e)), outs = r.filter(isOut);
+  const rest = later.map(e => ({ t: e.t, place: Math.max(e.place - (k - kk), kk + 1), info: e.info }));
+  const last = rest.length ? Math.max(...rest.map(e => e.place)) + 1 : kk + 1;
+  rest.push(...outs.map(e => ({ t: e.t, place: last, info: '🚫 ausgeschlossen' })));
+  const parent = { startedAt: src.startedAt, k: kk, label: src.label, rest };
   const base = { size: src.size, idx: 0, winners: [], out: [], done: false, champion: null, label: src.label, kind: src.kind || 'liked', startedAt: Date.now(), players, parent, played: 0 };
   if (f === 'rr') {
     const pairs = rrSchedule(Object.keys(players));
-    tourney = Object.assign(base, { format: 'rr', pairs, total: pairs.length, rrRounds: k % 2 ? k : k - 1 });
+    tourney = Object.assign(base, { format: 'rr', pairs, total: pairs.length, rrRounds: kk % 2 ? kk : kk - 1 });
   } else {
-    tourney = Object.assign(base, { format: 'swiss', phase: 'swiss', round: 1, rounds: 6, cut: 0, total: 6 * Math.floor(k / 2) });
+    tourney = Object.assign(base, { format: 'swiss', phase: 'swiss', round: 1, rounds: 6, cut: 0, total: 6 * Math.floor(kk / 2) });
     swissPair(tourney);
   }
   shown = null; undoStack = []; stopPlayback();
@@ -1449,7 +1498,7 @@ function render(msg) {
   if (view === 'addlib' && ad) return renderAdd();
   if (view === 'taste' && ts) return renderTaste();
   if (view === 'discover' && disc) return renderDiscover();
-  if (view === 'battle' && tourney && !tourney.done) return renderBattle();
+  if (view === 'battle' && tourney && !tourney.done) { syncDq(); if (tourney.done) { view = 'result'; return renderResult(); } return renderBattle(); }
   if (view === 'result' && (shown || (tourney && tourney.done))) return renderResult();
   if (!loggedIn() && !demo) return renderWelcome();
   return renderHome();
