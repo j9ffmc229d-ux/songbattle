@@ -103,6 +103,16 @@ Danach kannst du:
 
 Im Ergebnis des Entdecken-Battles übernimmst du mit **❤️ Top-Songs zu Lieblingssongs hinzufügen** die Gewinner direkt: In der Liste hakst du jeden Song einzeln an oder ab (▶ spielt eine Vorschau), die Schnellauswahl Top 3/8/16/32 setzt die Haken auf einmal. Songs, die schon in deinen Lieblingssongs sind, tragen ein ❤️.
 
+## Sicherung in Spotify (nichts geht verloren)
+
+Songbattle sichert automatisch in deinem Spotify-Konto, damit Ergebnisse auch nach „Verlauf löschen“, einem neuen iPhone oder einem anderen Browser erhalten bleiben:
+
+- Jedes fertige Battle wird eine **private Playlist** „Songbattle · Name · Datum“ mit den Songs in Ranglisten-Reihenfolge. Die Eckdaten (Plätze, Gleichstände, Disqualifikationen, Verfeinerung) stehen in der Beschreibung. Du kannst dir die Playlist also auch einfach anhören.
+- „Songbattle · Ausgeschlossen“ enthält die aus dem Geschmacksprofil ausgeschlossenen Songs, „Songbattle · Schon gespielt“ alle Songs aus Entdecken-Battles (damit keiner doppelt kommt).
+- Nach dem Löschen einfach neu anmelden: Songbattle findet die Playlists und stellt alles wieder her („☁️ … Ergebnisse aus deiner Spotify-Sicherung wiederhergestellt“).
+- Auf der Startseite steht „☁️ In Spotify gesichert · Datum“. Wer sich vor dieser Funktion angemeldet hat, tippt einmal auf **☁️ Sicherung einschalten** (neue Erlaubnis: private Playlists lesen).
+- Nicht gesichert werden die einzelnen Duelle (die Rangliste aber vollständig) und ein laufendes, noch nicht fertiges Battle. Lösche die „Songbattle · …“-Playlists nicht, sonst ist die Sicherung weg.
+
 ## Häufige Probleme
 
 | Meldung | Lösung |

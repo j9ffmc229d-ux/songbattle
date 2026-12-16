@@ -149,7 +149,7 @@ a.btn{text-decoration:none;color:inherit}
 const AUTH_URL = 'https://accounts.spotify.com/authorize';
 const TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const API = 'https://api.spotify.com/v1';
-const SCOPES = 'user-library-read user-library-modify user-read-playback-state user-modify-playback-state playlist-modify-private';
+const SCOPES = 'user-library-read user-library-modify user-read-playback-state user-modify-playback-state playlist-modify-private playlist-read-private';
 const REDIRECT = location.origin + location.pathname;
 // Client ID der Spotify-App „Songbattle“ (bei PKCE-Login kein Geheimnis). In den Einstellungen änderbar.
 const DEFAULT_CLIENT_ID = '566ec2e1e0c5419bbf9c16c882e1cf63';
@@ -157,7 +157,7 @@ if (!localStorage.getItem('sb_clientId')) localStorage.setItem('sb_clientId', JS
 
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('sb_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('sb_' + k, JSON.stringify(v)); } catch (e) { console.warn('Speichern fehlgeschlagen', e); } },
+  set(k, v) { try { localStorage.setItem('sb_' + k, JSON.stringify(v)); } catch (e) { console.warn('Speichern fehlgeschlagen', e); } if (k === 'tasteNo' || k === 'discSeenU') scheduleBackup(); },
   del(k) { localStorage.removeItem('sb_' + k); }
 };
 const $ = s => document.querySelector(s);
@@ -217,6 +217,7 @@ async function handleCallback() {
 }
 const loggedIn = () => !!(LS.get('token', null) || {}).refresh;
 const canModify = () => demo || /user-library-modify/.test((LS.get('token', null) || {}).scope || '');
+const canBackup = () => !demo && /playlist-read-private/.test((LS.get('token', null) || {}).scope || '') && /playlist-modify-private/.test((LS.get('token', null) || {}).scope || '');
 const canPlaylist = () => demo || /playlist-modify-private/.test((LS.get('token', null) || {}).scope || '');
 async function getToken() {
   let t = LS.get('token', null);
@@ -867,15 +868,178 @@ function saveChampion() {
   archiveResult(tourney);
 }
 // ---------- Ergebnis-Archiv: jedes fertige Battle bleibt komplett erhalten ----------
-function archiveResult(t) {
+function archiveResult(t, noBackup) {
   if (!t || !t.done) return;
   let list = LS.get('results', []).filter(r => r.startedAt !== t.startedAt);
   list.unshift(t);
-  list = list.slice(0, 12);
+  list.sort((a, b) => b.startedAt - a.startedAt);
+  list = list.slice(0, 12).concat(list.slice(12, 60).map(compactResult));   // ältere Ergebnisse platzsparend behalten
   while (list.length) {
-    try { localStorage.setItem('sb_results', JSON.stringify(list)); return; }
+    try { localStorage.setItem('sb_results', JSON.stringify(list)); break; }
     catch { list.pop(); }                          // Speicher voll: ältestes Ergebnis weglassen
   }
+  if (!noBackup) scheduleBackup();
+}
+// Kompakte Form eines Ergebnisses: nur die fertige Rangliste (so wird es auch aus Spotify wiederhergestellt)
+function compactResult(r) {
+  if (r.format === 'saved') return r;
+  const list = ranking(r).map(e => ({ t: e.t, place: e.place, info: e.info || '' }));
+  return { format: 'saved', done: true, saved: list, champion: list[0] && list[0].t, kind: r.kind || 'liked', size: r.size || list.length, label: r.label, startedAt: r.startedAt,
+    parent: r.parent ? { k: r.parent.k, startedAt: r.parent.startedAt, label: r.parent.label, rest: [] } : undefined };
+}
+
+// ---------- Sicherung in Spotify: übersteht „Verlauf löschen“ ----------
+// Jedes fertige Ergebnis = eine private Playlist „Songbattle · …“ (Songs in Ranglisten-Reihenfolge, Eckdaten in der
+// Beschreibung). Dazu „Songbattle · Ausgeschlossen“ (Geschmacksprofil) und „Songbattle · Schon gespielt“ (Entdecken).
+// Nach dem Löschen der Website-Daten: neu anmelden → alles wird aus diesen Playlists wiederhergestellt.
+const BK_TAG = 'SB1';
+var bkTimer = null, bkBusy = false, bkAgain = false;
+function scheduleBackup(ms = 2500) {
+  try { if (!canBackup()) return; } catch { return; }
+  clearTimeout(bkTimer); bkTimer = setTimeout(runBackup, ms);
+}
+const bkState = () => LS.get('bk', { res: {} });
+async function plCreate(name, description) {
+  const body = { name, public: false, description };
+  try { return await api('/me/playlists', { method: 'POST', body, quiet: true }); }
+  catch (e) { if (e.auth || e.status === 429) throw e; const me = await api('/me', { quiet: true }); return api(`/users/${encodeURIComponent(me.id)}/playlists`, { method: 'POST', body, quiet: true }); }
+}
+async function plItems(id, method, uris) {
+  try { return await api(`/playlists/${id}/items`, { method, body: { uris }, quiet: true }); }
+  catch (e) { if (e.auth || e.status === 429) throw e; return api(`/playlists/${id}/tracks`, { method, body: { uris }, quiet: true }); }
+}
+async function plAdd(id, uris) { for (let i = 0; i < uris.length; i += 100) await plItems(id, 'POST', uris.slice(i, i + 100)); }
+async function plReplace(id, uris) { await plItems(id, 'PUT', uris.slice(0, 100)); await plAdd(id, uris.slice(100)); }
+async function plRead(id) {
+  const out = [];
+  for (let off = 0; off < 10000; off += 50) {
+    let j;
+    try { j = await api(`/playlists/${id}/items?limit=50&offset=${off}`, { quiet: true }); }
+    catch (e) { if (e.auth || e.status === 429) throw e; j = await api(`/playlists/${id}/tracks?limit=50&offset=${off}`, { quiet: true }); }
+    const items = (j && j.items) || [];
+    items.forEach(it => { const t = it && (it.item || it.track); if (t && t.id && !t.is_local) out.push(slim(t)); });
+    if (items.length < 50) break;
+  }
+  return out;
+}
+async function myPlaylists() {
+  const out = [];
+  for (let off = 0; off < 2000; off += 50) {
+    const j = await api(`/me/playlists?limit=50&offset=${off}`, { quiet: true });
+    const items = (j && j.items) || []; out.push(...items.filter(Boolean));
+    if (items.length < 50) break;
+  }
+  return out;
+}
+const unent = s => { const x = document.createElement('textarea'); x.innerHTML = String(s || ''); return x.value; };
+function bkDesc(r) {
+  const lst = ranking(r), dq = lst.filter(e => /disqualifiziert|ausgeschlossen/.test(e.info || '')).length;
+  const lab = String(r.label || '').replace(/[;=]/g, ' ').slice(0, 60);
+  // Gleichstände: Positionen, die denselben Platz wie der Vorgänger haben (Bereiche, Basis 36)
+  const ties = []; lst.forEach((e, i) => { if (i && e.place === lst[i - 1].place) ties.push(i); });
+  const runs = []; ties.forEach(i => { const l = runs[runs.length - 1]; if (l && l[1] === i - 1) l[1] = i; else runs.push([i, i]); });
+  const e = runs.map(([a, b]) => a === b ? a.toString(36) : a.toString(36) + '-' + b.toString(36)).join(',');
+  const head = `${BK_TAG};t=${r.startedAt};k=${r.kind || 'liked'};n=${r.size || lst.length}${r.parent ? `;p=${r.parent.k};s=${r.parent.startedAt}` : ''}${dq ? `;d=${dq}` : ''}`;
+  const tail = `;l=${lab}`;
+  return head + (e && (head + ';e=' + e + tail).length <= 300 ? ';e=' + e : '') + tail;
+}
+function bkParse(desc) {
+  const d = unent(desc); if (!d.startsWith(BK_TAG + ';')) return null;
+  const o = {}; d.slice(BK_TAG.length + 1).split(';').forEach(kv => { const i = kv.indexOf('='); if (i > 0) o[kv.slice(0, i)] = kv.slice(i + 1); });
+  return o;
+}
+async function runBackup() {
+  if (!canBackup() || !navigator.onLine) return;
+  if (bkBusy) { bkAgain = true; return; }
+  bkBusy = true;
+  try {
+    const bk = bkState();
+    if (!bk.checked) { await restoreFromSpotify(true); Object.assign(bk, bkState()); }   // erst schauen, was schon gesichert ist
+    // 1) Ergebnisse
+    for (const r of LS.get('results', []).filter(r => r && r.done).reverse()) {
+      if (bk.res[r.startedAt]) continue;
+      const uris = ranking(r).map(e => e.t.uri).filter(u => /^spotify:track:/.test(u || ''));
+      if (!uris.length) { bk.res[r.startedAt] = 'skip'; continue; }
+      const pl = await plCreate(`Songbattle · ${String(r.label || 'Ergebnis').slice(0, 50)} · ${fmtDate(r.startedAt)}${r.parent ? ' · Top ' + r.parent.k : ''}`, bkDesc(r));
+      await plAdd(pl.id, uris);
+      bk.res[r.startedAt] = pl.id; LS.set('bk', bk);
+    }
+    // 2) Ausgeschlossene Songs (ganze Liste ersetzen)
+    const noUris = Object.values(tasteNo()).map(t => t.uri).filter(u => /^spotify:track:/.test(u || ''));
+    const noSig = noUris.length + ':' + noUris.slice(-5).join(',') + noUris.slice(0, 5).join(',');
+    if (bk.noSig !== noSig) {
+      if (!bk.no) { bk.no = (await plCreate('Songbattle · Ausgeschlossen', `${BK_TAG};x=no`)).id; LS.set('bk', bk); }
+      await plReplace(bk.no, noUris); bk.noSig = noSig; LS.set('bk', bk);
+    }
+    // 3) Schon gespielte Entdecken-Songs (nur neue anhängen)
+    const su = LS.get('discSeenU', []);
+    if ((bk.seenN || 0) < su.length) {
+      if (!bk.seen) { bk.seen = (await plCreate('Songbattle · Schon gespielt', `${BK_TAG};x=seen`)).id; LS.set('bk', bk); }
+      await plAdd(bk.seen, su.slice(bk.seenN || 0)); bk.seenN = su.length; LS.set('bk', bk);
+    }
+    bk.at = Date.now(); LS.set('bk', bk);
+  } catch (e) {
+    LS.set('lastErr', { at: Date.now(), where: 'Sicherung ' + (e.where || ''), status: e.status || 0, msg: e.message });
+    if (e.status === 403 && /scope/i.test(e.message)) { const t = LS.get('token', {}); t.scope = String(t.scope || '').replace('playlist-read-private', ''); LS.set('token', t); }
+  } finally {
+    bkBusy = false;
+    if (bkAgain) { bkAgain = false; scheduleBackup(1000); }
+  }
+}
+// Wiederherstellen: fehlende Ergebnisse, Ausschlüsse und gespielte Songs aus den Spotify-Playlists holen
+async function restoreFromSpotify(silent) {
+  const bk = bkState(), fresh = !bk.checked;
+  const pls = (await myPlaylists()).filter(p => p && p.name && /^Songbattle · /.test(p.name));
+  const local = new Set(LS.get('results', []).map(r => r.startedAt));
+  let got = 0;
+  for (const p of pls) {
+    const m = bkParse(p.description); if (!m) continue;
+    if (m.x === 'no') {
+      bk.no = bk.no || p.id;
+      if (fresh) {                                              // neues Gerät / Daten gelöscht: Ausschlüsse übernehmen
+        const no = tasteNo(); (await plRead(p.id)).forEach(t => { no[t.id] = no[t.id] || { id: t.id, n: t.n, a: t.a, as: artistsOf(t), uri: t.uri }; });
+        localStorage.setItem('sb_tasteNo', JSON.stringify(no));
+      }
+      continue;
+    }
+    if (m.x === 'seen') {
+      bk.seen = bk.seen || p.id;
+      if (fresh) {
+        const tr = await plRead(p.id), su = LS.get('discSeenU', []), hu = new Set(su);
+        tr.forEach(t => { if (!hu.has(t.uri)) { hu.add(t.uri); su.push(t.uri); } });
+        localStorage.setItem('sb_discSeenU', JSON.stringify(su.slice(-9500)));
+        const seen = LS.get('discSeen', []), hs = new Set(seen);
+        tr.forEach(t => { const k = normTitle(t.n) + '|' + artistsOf(t).map(normArtist).join(','); if (!hs.has(k)) { hs.add(k); seen.push(k); } });
+        localStorage.setItem('sb_discSeen', JSON.stringify(seen.slice(-4000)));
+        bk.seenN = su.length;
+      }
+      continue;
+    }
+    const at = +m.t; if (!at) continue;
+    bk.res[at] = bk.res[at] || p.id;
+    if (local.has(at)) continue;
+    const tr = await plRead(p.id); if (!tr.length) continue;
+    const n = tr.length, d = +m.d || 0;
+    const tie = new Set(); String(m.e || '').split(',').filter(Boolean).forEach(x => { const [a, b] = x.split('-').map(v => parseInt(v, 36)); for (let i = a; i <= (b ?? a); i++) tie.add(i); });
+    let pl = 0;
+    const saved = tr.map((t, i) => { pl = tie.has(i) ? pl : i + 1; return { t, place: i < n - d ? pl : n - d + 1, info: i < n - d ? '' : '🚫 disqualifiziert' }; });
+    const r = { format: 'saved', done: true, saved, champion: tr[0], kind: m.k || 'liked', size: +m.n || n, label: m.l || 'Wiederhergestellt', startedAt: at, restored: true,
+      parent: m.p ? { k: +m.p, startedAt: +m.s || 0, label: m.l, rest: [] } : undefined };
+    archiveResult(r, true); local.add(at); got++;
+    const h = LS.get('hall', []); if (!h.some(x => x.at === at)) { h.push({ t: tr[0], size: r.size, label: r.label, at }); h.sort((a, b) => b.at - a.at); LS.set('hall', h.slice(0, 30)); }
+  }
+  bk.checked = true; LS.set('bk', bk);
+  if (got && !silent) toast(`${got} Ergebnis${got === 1 ? '' : 'se'} aus Spotify wiederhergestellt`);
+  return got;
+}
+async function startupRestore() {
+  if (demo || !canBackup() || !navigator.onLine) return;
+  try {
+    const fresh = !bkState().checked;
+    const got = await restoreFromSpotify(true);
+    if (got || fresh) { if (got) toast(`☁️ ${got} Ergebnis${got === 1 ? '' : 'se'} aus deiner Spotify-Sicherung wiederhergestellt`); if (view === 'home') render(); }
+    scheduleBackup(500);
+  } catch (e) { LS.set('lastErr', { at: Date.now(), where: 'Wiederherstellen ' + (e.where || ''), status: e.status || 0, msg: e.message }); }
 }
 if (tourney && tourney.done && !LS.get('results', []).some(r => r.startedAt === tourney.startedAt)) archiveResult(tourney);
 
@@ -958,6 +1122,7 @@ function ranking(t = shown || tourney) {
   return res;
 }
 function rankCore(t) {
+  if (t.format === 'saved') return t.saved.map(e => Object.assign({}, e));
   if (t.format === 'rr') {
     const P = t.players;
     return rrStandings(t).map((id, i) => ({ t: P[id].t, place: i + 1, info: `Jeder gegen jeden ${P[id].w}–${P[id].l} · vorher ${P[id].prev}.` }));
@@ -1135,6 +1300,9 @@ function rememberDiscovered(tracks) {
   const seen = LS.get('discSeen', []), have = new Set(seen);
   tracks.forEach(t => { const k = normTitle(t.n) + '|' + artistsOf(t).map(normArtist).join(','); if (!have.has(k)) { have.add(k); seen.push(k); } });
   try { LS.set('discSeen', seen.slice(-4000)); } catch {}
+  const su = LS.get('discSeenU', []), hu = new Set(su);
+  tracks.forEach(t => { if (t.uri && /^spotify:track:/.test(t.uri) && !hu.has(t.uri)) { hu.add(t.uri); su.push(t.uri); } });
+  LS.set('discSeenU', su.slice(-9500));
 }
 const normKey = (n, a) => String(n || '').toLowerCase().replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, '').trim() + '|' + String(a || '').toLowerCase().split(',')[0].trim();
 // Songs, die du im Geschmacksprofil ausgeschlossen hast, zählen wie ein letzter Platz (−1):
@@ -1582,6 +1750,8 @@ function renderHome() {
       <div><b>❤️ ${n.toLocaleString('de-DE')} Lieblingssongs</b><div class="small muted">${library ? 'geladen am ' + fmtDate(library.loadedAt) : 'noch nicht geladen'}</div></div>
       ${demo ? '' : `<button class="chip" data-act="reload">↻ ${library ? 'Aktualisieren' : 'Laden'}</button>`}
     </div>
+    ${loggedIn() && !demo && !canBackup() ? `<div class="panel"><b>☁️ Ergebnisse in Spotify sichern</b><div class="small muted" style="margin:4px 0 10px">Damit nichts verloren geht, auch nicht nach „Verlauf löschen“: Songbattle sichert jedes Ergebnis automatisch als private Playlist „Songbattle · …“ in deinem Spotify-Konto und stellt alles nach einer neuen Anmeldung wieder her. Dafür einmal neu anmelden.</div><button class="btn primary" data-act="bkon" style="margin:0">☁️ Sicherung einschalten</button></div>`
+      : loggedIn() && !demo ? `<div class="small muted" style="margin:-4px 4px 10px">☁️ ${bkState().at ? 'In Spotify gesichert · ' + fmtDate(bkState().at) : 'Sicherung in Spotify ist eingeschaltet'}</div>` : ''}
     ${running ? `<div class="panel"><b>⏸ Laufendes Battle</b><div class="small muted">${roundLabel(tourney)} · ${playedOf(tourney)} von ${totalDuels(tourney)} Duellen gespielt</div>
       <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" data-act="resume">Fortsetzen</button><button class="btn ghost" style="margin:0;flex:.5" data-act="discard">Verwerfen</button></div></div>` : ''}
     ${library ? `<div class="panel"><b>🔍 Neue Songs entdecken</b><div class="small muted" style="margin:4px 0 10px">128 Songs, die noch nicht in deinen Lieblingssongs sind – passend zu deinen ${library.tracks.length} Lieblingssongs${results.some(r => r && r.done) ? ` und ${results.filter(r => r && r.done).length} bisherigen Ergebnissen` : ''}${Object.keys(tasteNo()).length ? `, ohne ${Object.keys(tasteNo()).length} ausgeschlossene` : ''}.</div>
@@ -1771,6 +1941,7 @@ document.addEventListener('click', async e => {
     case 'refinesheet': return openRefineSheet();
     case 'discover': { const T = shown || tourney; return discover(T); }
     case 'discall': return discoverAll();
+    case 'bkon': if (tourney && !tourney.done) LS.set('tourney', tourney); return login(true);
     case 'opendisc': shown = null; view = 'discover'; return render();
     case 'discstart': if (tourney && !tourney.done && !confirm('Das laufende Battle wird dabei ersetzt. Fortfahren?')) return; shown = null; { const no = tasteNo(), out = disc.tracks.filter(t => no[t.id]).map(t => t.id); return startTourney(disc.tracks.slice(), disc.src === 'all' ? 'Entdecken (alle Ergebnisse)' : 'Entdecken', 'discover', out); }
     case 'dtoggle': { const no = tasteNo(), id = el.dataset.id, t = disc.tracks.find(x => x.id === id); if (!t) return; if (no[id]) delete no[id]; else no[id] = { id, n: t.n, a: t.a, as: artistsOf(t), uri: t.uri }; LS.set('tasteNo', no); return discRefresh(); }
@@ -1844,9 +2015,10 @@ document.addEventListener('change', e => {
 // ---------- Start ----------
 (async () => {
   if (await handleCallback() === true) return;
-  if (loggedIn() && !library && !demo) return refreshLibrary();
+  if (loggedIn() && !library && !demo) { await refreshLibrary(); return startupRestore(); }
   if (tourney && !tourney.done) view = 'battle';
   render();
+  startupRestore();
 })();
 </script>
 </body>
