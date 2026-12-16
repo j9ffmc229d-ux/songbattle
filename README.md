@@ -82,6 +82,8 @@ In der Rangliste am Ende hat jeder Song einen **▶**-Knopf. Tippst du darauf, e
 
 Im Ergebnis tippst du auf **🔍 128 neue Songs nach diesem Ranking finden**. Oder direkt auf der **Startseite: ⚔️ 128 neue Songs spielen**. Das nutzt **alle bisherigen Ergebnisse** zusammen (Lieblingssongs-, Entdecken- und verfeinerte Battles, Verfeinerungen zählen doppelt; ausgeschlossene Songs zählen negativ; schon gespielte Songs kommen nicht noch einmal, auch nicht als andere Version wie Remix, Live, Sped up oder feat.-Variante) und startet das Battle sofort.
 
+Nach einem Entdecken-Battle findest du im Ergebnis **🔍 128 weitere neue Songs spielen**. Grundlage sind immer deine Lieblingssongs plus alle bisherigen Battles. Songs, die du ausgeschlossen (🚫) oder im letzten Battle schwach bewertet hast, ziehen ihre Künstler nach unten: Künstler ausgeschlossener Songs werden **nie wieder** vorgeschlagen, auch nicht als Feature oder Remix, es sei denn, du magst sie insgesamt (z. B. weil viele ihrer Songs in deinen Lieblingssongs sind). Bremst Spotify wegen zu vieler Anfragen, wartet die App kurz; bei längerer Sperre gibt es erst einmal die bis dahin gefundenen Songs, und „↻ Neu suchen“ holt später mehr.
+
 So geht Songbattle vor:
 
 1. Aus deinen Ranglisten entsteht ein Geschmacksprofil: Künstler weit oben bekommen Pluspunkte, Künstler weit unten Minuspunkte.

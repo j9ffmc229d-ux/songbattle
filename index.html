@@ -226,14 +226,21 @@ async function getToken() {
 }
 function logout() { LS.del('token'); LS.del('library'); library = null; demo = false; LS.set('demo', false); view = 'home'; render(); }
 
-async function api(path, { method = 'GET', body, quiet } = {}, retry = true) {
+async function api(path, { method = 'GET', body, quiet } = {}, retry = true, tries = 0) {
   const r = await fetch(API + path, {
     method,
     headers: Object.assign({ Authorization: 'Bearer ' + await getToken() }, body ? { 'Content-Type': 'application/json' } : {}),
     body: body ? JSON.stringify(body) : undefined
   });
   if (r.status === 401 && retry) { const t = LS.get('token'); t.exp = 0; LS.set('token', t); return api(path, { method, body, quiet }, false); }
-  if (r.status === 429 && retry) { await sleep(Math.min(+r.headers.get('Retry-After') || 2, 20) * 1000); return api(path, { method, body, quiet }, false); }
+  if (r.status === 429) {
+    const ra = +r.headers.get('Retry-After') || 2;
+    if (ra <= 30 && tries < 2) { if (typeof onRateWait === 'function') onRateWait(ra); await sleep(ra * 1000 + 300); return api(path, { method, body, quiet }, retry, tries + 1); }
+    const e = new Error(`Spotify bremst gerade zu viele Anfragen (bitte ${ra > 90 ? 'in ' + Math.ceil(ra / 60) + ' Minuten' : 'gleich'} noch einmal versuchen).`);
+    e.status = 429; e.retryAfter = ra; e.where = method + ' ' + path.split('?')[0];
+    LS.set('lastErr', { at: Date.now(), where: e.where, status: 429, msg: 'Retry-After ' + ra + ' s' });
+    throw e;
+  }
   const txt = await r.text();
   let j = null; try { j = txt ? JSON.parse(txt) : null; } catch { }
   if (!r.ok) {
@@ -1214,7 +1221,8 @@ async function pmap(items, n, fn) {
   }));
   return res;
 }
-let searchErr = null;
+let searchErr = null, rateStop = false, lastReq = 0, onRateWait = null;
+async function throttle(ms = 140) { const w = lastReq + ms - Date.now(); lastReq = Math.max(Date.now(), lastReq + ms); if (w > 0) await sleep(w); }
 // Demo: unendlich viele erfundene Künstler, damit man das Weiterwachsen des Künstler-Netzes sieht
 const demoHash = str => [...str].reduce((s, c) => s * 31 + c.charCodeAt(0) >>> 0, 7);
 const demoArtist = h => ['Lu', 'Ka', 'Mi', 'Zo', 'Re', 'Ny', 'Va', 'Te', 'Sol', 'Ari'][h % 10] + ['ra', 'no', 'vi', 'xel', 'mo', 'dan', 'sea', 'lin'][(h >>> 4) % 8] + ' ' + ['Waves', 'Club', 'North', 'Glow', 'Rider', 'Echo', 'Lane', 'Drift', 'Pulse'][(h >>> 8) % 9];
@@ -1230,10 +1238,14 @@ function demoSearch(name, off = 0, mode = 'artist') {
   });
 }
 async function searchPage(q, off) {
+  if (rateStop) return [];
+  await throttle();
   try { const j = await api(`/search?q=${encodeURIComponent(q)}&type=track&limit=10&offset=${off}`, { quiet: true }); return (j && j.tracks && j.tracks.items) || []; }
   catch (e) {
     if (e.auth) throw e;
     searchErr = e;
+    if (e.status === 429) { rateStop = true; return []; }
+    if (e.status >= 500 || e.status === 400 || e.status === 403) LS.set('lastErr', { at: Date.now(), where: e.where, status: e.status, msg: e.message + ' (Suche: ' + q.slice(0, 40) + ')' });
     try { const j = await api(`/search?q=${encodeURIComponent(q)}&type=track&limit=5&offset=${off}`, { quiet: true }); return (j && j.tracks && j.tracks.items) || []; } catch { return []; }
   }
 }
@@ -1260,7 +1272,7 @@ async function searchGenre(g, mem) {
 }
 // Genres deiner Top-Künstler (falls Spotify sie im Entwicklungsmodus liefert; sonst einfach ohne)
 async function genresOf(ids) {
-  if (demo || !ids.length) return {};
+  if (demo || !ids.length || rateStop) return {};
   const out = {};
   try {
     const j = await api(`/artists?ids=${ids.slice(0, 50).join(',')}`, { quiet: true });
@@ -1280,22 +1292,28 @@ async function discover(T, target = 128, allRes = false) {
   if (!allRes) archiveResult(T);
   view = 'loading'; render('Dein Geschmacksprofil wird berechnet …');
   const msg = m => { const el = $('#loadmsg'); if (el) el.textContent = m; };
-  searchErr = null;
+  searchErr = null; rateStop = false;
+  onRateWait = s => msg(`Spotify bremst kurz – warte ${s} s …`);
   const mem = LS.get('searchMem', {});
   try {
-    const { sc, disp, ranked } = allRes ? tasteProfileAll() : tasteProfile(T);
+    const { sc, disp, ranked } = allRes ? tasteProfileAll() : (() => {
+      const A = tasteProfileAll(), B = tasteProfile(T);
+      Object.keys(B.sc).forEach(k => { A.sc[k] = (A.sc[k] || 0) + 2 * B.sc[k]; A.disp[k] = A.disp[k] || B.disp[k]; });
+      return { sc: A.sc, disp: A.disp, ranked: A.ranked.concat(B.ranked) };
+    })();
     const known = new Set(), knownDup = dupIndex();
     // bekannt = nie vorschlagen: Lieblingssongs, gespielte, entfernte und ausgeschlossene (🚫) Songs, auch als andere Version
     [...((library && library.tracks) || []), ...ranked.map(e => e.t), ...LS.get('removed', []).flatMap(x => x.tracks), ...Object.values(tasteNo())]
       .forEach(t => { known.add(t.id); knownDup.add(t); });
     LS.get('discSeen', []).forEach(k => { const [n, a] = k.split('|'); knownDup.add({ n, as: (a || '').split(',') }); });
+    const noArt = new Set(Object.values(tasteNo()).flatMap(t => artistsOf(t).map(x => x.toLowerCase())));
     const libArt = new Set(((library && library.tracks) || []).flatMap(t => artistsOf(t).map(x => x.toLowerCase())));
     const pos = Object.keys(sc).filter(k => sc[k] > 0).sort((a, b) => sc[b] - sc[a]);
-    const lvl1 = pos.filter(k => libArt.has(k)).slice(0, 32).concat(pos.filter(k => !libArt.has(k)).slice(0, 16));
+    const lvl1 = pos.filter(k => libArt.has(k)).slice(0, 24).concat(pos.filter(k => !libArt.has(k)).slice(0, 12));
     const net = {}, netWhy = {}, idOf = {}, raws = [];
     const link = (a, val, why) => {
       const n = a.name.toLowerCase(); if (a.id) idOf[n] = a.id;
-      if (n in sc || val <= 0) return;
+      if (n in sc || val <= 0 || noArt.has(n)) return;
       if ((net[n] || 0) < val) { net[n] = val; netWhy[n] = why; }
       disp[n] = disp[n] || a.name;
     };
@@ -1303,13 +1321,13 @@ async function discover(T, target = 128, allRes = false) {
     const searched = new Set();
     const crawl = async (keys, label, fn) => {
       let done = 0;
-      return pmap(keys, 4, async k => { searched.add(k); const r = await fn(k); msg(`${label} … ${++done}/${keys.length}`); return r; });
+      return pmap(keys, 2, async k => { if (rateStop) return null; searched.add(k); const r = await fn(k); msg(`${label} … ${++done}/${keys.length}`); return r; });
     };
     // Stufe 1: deine Künstler (und gut bewertete neu entdeckte)
     const h1 = await crawl(lvl1, 'Suche bei deinen Lieblingskünstlern', async k => match(await searchArtistTracks(disp[k], mem), k));
     lvl1.forEach((k, i) => (h1[i] || []).forEach(x => { raws.push(x); (x.artists || []).forEach(a => a.name.toLowerCase() === k ? (idOf[k] = a.id) : link(a, sc[k] * .45, `arbeitet mit ${disp[k]}`)); }));
     // Remixer deiner Top-Künstler
-    const rs = lvl1.slice(0, 12);
+    const rs = lvl1.slice(0, 8);
     const hr = await crawl(rs, 'Suche Remixe und neue Künstler', async k => match(await searchRemixes(disp[k], mem), k));
     rs.forEach((k, i) => (hr[i] || []).forEach(x => { raws.push(x); (x.artists || []).forEach(a => a.name.toLowerCase() !== k && link(a, sc[k] * .4, `Remix zu ${disp[k]}`)); }));
     // Genres deiner Top-Künstler
@@ -1323,7 +1341,7 @@ async function discover(T, target = 128, allRes = false) {
     }
     // Stufe 2 und 3: neue Künstler aus dem Netz – und mit wem die wiederum arbeiten
     const nextNet = n => Object.keys(net).filter(k => !searched.has(k)).sort((a, b) => net[b] - net[a]).slice(0, n);
-    for (const [n, label] of [[30, 'Suche bei neuen, passenden Künstlern'], [16, 'Erweitere das Künstler-Netz']]) {
+    for (const [n, label] of [[24, 'Suche bei neuen, passenden Künstlern'], [12, 'Erweitere das Künstler-Netz']]) {
       const lv = nextNet(n); if (!lv.length) break;
       const h = await crawl(lv, label, async k => match(await searchArtistTracks(disp[k], mem), k));
       lv.forEach((k, i) => (h[i] || []).forEach(x => { raws.push(x); (x.artists || []).forEach(a => a.name.toLowerCase() !== k && link(a, net[k] * .45, `arbeitet mit ${disp[k]}`)); }));
@@ -1337,7 +1355,7 @@ async function discover(T, target = 128, allRes = false) {
       const t = slim(raw);
       if (knownDup.find(t)) return;                            // schon bekannt/gespielt, auch als andere Version
       const ks = artistsOf(t).map(x => x.toLowerCase()), vals = ks.map(val);
-      if (vals.some(v => v < -1)) return;                      // Künstler, die du eher schwach bewertet hast
+      if (ks.some((k, i) => vals[i] <= -.5 || noArt.has(k) && vals[i] <= 0)) return;   // ausgeschlossene / schwach bewertete Künstler: nie wieder
       const order = ks.map((k, i) => [k, vals[i]]).sort((a, b) => b[1] - a[1]);
       let sco = order[0][1] + .3 * order.slice(1).reduce((x, y) => x + Math.max(0, y[1]), 0);
       if (sco <= 0) return;
@@ -1365,8 +1383,12 @@ async function discover(T, target = 128, allRes = false) {
       stats: { a1: lvl1.length, net: Object.keys(net).length, newArt, newSongs: pick.filter(c => c.isNew).length, found: all.length } };
     LS.set('discover', disc);
     view = 'discover'; render();
-    if (pick.length < target) toast(`Nur ${pick.length} passende neue Songs gefunden.`);
-  } catch (e) { LS.set('searchMem', mem); view = allRes ? 'home' : 'result'; render(); errToast(e); }
+    if (pick.length < target) toast(rateStop ? `Spotify hat gebremst – erst einmal ${pick.length} Songs. Später „↻ Neu suchen“ für mehr.` : `Nur ${pick.length} passende neue Songs gefunden.`);
+  } catch (e) {
+    LS.set('searchMem', mem);
+    if (!e.auth) LS.set('lastErr', { at: Date.now(), where: 'Entdecken', status: e.status || 0, msg: e.message });
+    view = allRes || !T ? 'home' : 'result'; render(); errToast(e);
+  } finally { onRateWait = null; }
 }
 function renderDiscover() {
   const d = disc;
@@ -1641,6 +1663,7 @@ function renderResult() {
     <button class="btn" data-act="share">📤 Ergebnis teilen</button>
     ${T.kind === 'discover'
       ? `<button class="btn" data-act="addsheet">❤️ Top-Songs zu Lieblingssongs hinzufügen</button>
+    <button class="btn" data-act="discall">🔍 128 weitere neue Songs spielen</button>
     <button class="btn ghost" data-act="taste">🧭 Geschmacksprofil anpassen${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} ausgeschlossen)` : ''}</button>`
       : `<button class="btn" data-act="discover">🔍 128 neue Songs nach diesem Ranking finden</button>
     <button class="btn ghost" data-act="taste">🧭 Geschmacksprofil anpassen${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} ausgeschlossen)` : ''}</button>
