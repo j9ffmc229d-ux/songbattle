@@ -702,10 +702,11 @@ function startSwissKO(t) {
   Object.assign(t, { winners: [], idx: 0, out: [], seeded: true }, setupRound(seeded, true));
 }
 
-function startTourney(list, label, kind) {
+function startTourney(list, label, kind, preDq) {
+  const pre = new Set(preDq || []);
   if (list && kind === 'discover') {                           // keine Dopplungen im Entdecken-Battle
     const d = dupIndex(), no = dupIndex();
-    Object.values(tasteNo()).forEach(t => no.add(t));             // ausgeschlossene Songs nie wieder vorschlagen
+    Object.values(tasteNo()).filter(t => !pre.has(t.id)).forEach(t => no.add(t));   // ausgeschlossene Songs nie wieder vorschlagen
     list = list.filter(t => d.find(t) || no.find(t) ? false : (d.add(t), true));
     rememberDiscovered(list);
   }
@@ -720,9 +721,11 @@ function startTourney(list, label, kind) {
     const players = {};
     picked.forEach(t => players[t.id] = { t, pts: 0, w: 0, l: 0, opp: [], bye: 0, rnd: Math.random() });
     tourney = Object.assign(base, { format: 'swiss', phase: 'swiss', players, round: 1, rounds: opts.rounds, cut: cutFor(size), played: 0, total: duelsFor(size) });
-    swissPair(tourney);
+    if (pre.size) tourney.dq = picked.filter(t => pre.has(t.id)).map(t => t.id);   // vorab aussortiert = disqualifiziert
+    swissPair(tourney); fixTotal(tourney);
   } else {
     tourney = Object.assign(base, { format: 'ko' }, setupRound(picked));
+    if (pre.size) { tourney.dq = picked.filter(t => pre.has(t.id)).map(t => t.id); runForfeits(); }
   }
   undoStack = []; stopPlayback();
   LS.set('tourney', tourney);
@@ -1391,12 +1394,12 @@ async function discover(T, target = 128, allRes = false) {
   } finally { onRateWait = null; }
 }
 const discKept = () => { const no = tasteNo(); return disc.tracks.filter(t => !no[t.id]); };
-function discGo() { const k = discKept().length, n = disc.tracks.length; return `<button class="btn primary" data-act="discstart"${k < 2 ? ' disabled' : ''}>⚔️ Battle mit ${k} Songs starten${k < n ? ` (${n - k} aussortiert)` : ''}</button>`; }
-function discButtons() { const n = disc.tracks.length - discKept().length; return n ? `<button class="chip" data-act="dkeepall" style="margin-bottom:10px">↩ Alle ${n} aussortierten wieder aufnehmen</button>` : ''; }
+function discGo() { const k = discKept().length, n = disc.tracks.length; return `<button class="btn primary" data-act="discstart"${k < 2 ? ' disabled' : ''}>⚔️ Battle mit ${k} Songs starten${k < n ? ` (${n - k} disqualifiziert)` : ''}</button>`; }
+function discButtons() { const n = disc.tracks.length - discKept().length; return n ? `<button class="chip" data-act="dkeepall" style="margin-bottom:10px">↩ Alle ${n} Disqualifikationen aufheben</button>` : ''; }
 function discRows() {
   const no = tasteNo();
   return disc.tracks.map((t, i) => { const off = !!no[t.id]; return `
-      <li data-act="dtoggle" data-id="${esc(t.id)}" class="${off ? 'tsoff' : ''}" style="cursor:pointer"><span style="font-size:22px;flex:none">${off ? '🚫' : '✅'}</span><span class="rk">${i + 1}.</span>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}<br>${esc(t.why || '')}</div></div>
+      <li data-act="dtoggle" data-id="${esc(t.id)}" class="${off ? 'tsoff' : ''}" style="cursor:pointer"><span style="font-size:22px;flex:none">${off ? '🚫' : '✅'}</span><span class="rk">${i + 1}.</span>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}<br>${off ? '🚫 disqualifiziert · aus Geschmacksprofil ausgeschlossen' : esc(t.why || '')}</div></div>
       <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button></li>`; }).join('');
 }
 function discRefresh() { const l = $('#disclist'), g = $('#discgo'), b = $('#discbtns'); if (l) l.innerHTML = discRows(); if (g) g.innerHTML = discGo(); if (b) b.innerHTML = discButtons(); updatePlaying(); }
@@ -1405,7 +1408,7 @@ function renderDiscover() {
   app.innerHTML = `
     <div class="top"><button class="icon-btn" data-act="home" aria-label="Zurück">←</button><div class="logo">🔍 Entdecken</div><span style="width:44px"></span></div>
     <div class="panel small"><b>${d.tracks.length} neue Songs</b>, ${d.src === 'all' ? 'passend zu allen bisherigen Ergebnissen.' : `passend zu deinem Ranking („${esc(d.label)}“).`} ${d.stats.newSongs != null ? `<b>${d.stats.newSongs} Songs von ${d.stats.newArt} neuen Künstlern</b>, gefunden über Kollaborationen, Remixe und Genres deiner ${d.stats.a1} Top-Künstler (Netz: ${d.stats.net} Künstler).` : `Ausgewählt nach deinen ${d.stats.a1} bestbewerteten Künstlern.`} Songs aus deinen Lieblingssongs und schon gespielte sind nicht dabei.</div>
-    <div class="panel small">👀 <b>Vor dem Start aussortieren:</b> Tippe Songs an, die du nicht im Battle haben willst (🚫). Sie werden aus dem Geschmacksprofil ausgeschlossen, kommen nicht ins Battle und werden nie wieder vorgeschlagen. Nochmal tippen nimmt sie wieder auf.</div>
+    <div class="panel small">👀 <b>Vor dem Start aussortieren:</b> Tippe Songs an, die du nicht im Battle haben willst (🚫). Sie werden <b>disqualifiziert</b> (spielen nicht mit, landen im Ergebnis auf dem letzten Platz), aus dem Geschmacksprofil ausgeschlossen und nie wieder vorgeschlagen. Nochmal tippen nimmt sie wieder auf.</div>
     <div id="discbtns">${discButtons()}</div>
     <button class="btn" data-act="discplaylist">${d.playlist ? '✓ Als Playlist gespeichert – nochmal speichern' : '💾 Als Spotify-Playlist speichern'}</button>
     ${d.playlist && d.playlist.url ? `<a class="btn ghost" href="${esc(d.playlist.url)}" target="_blank" rel="noopener" style="text-align:center;text-decoration:none">In Spotify öffnen ↗</a>` : ''}
@@ -1753,7 +1756,7 @@ document.addEventListener('click', async e => {
     case 'discover': { const T = shown || tourney; return discover(T); }
     case 'discall': return discoverAll();
     case 'opendisc': shown = null; view = 'discover'; return render();
-    case 'discstart': if (tourney && !tourney.done && !confirm('Das laufende Battle wird dabei ersetzt. Fortfahren?')) return; shown = null; return startTourney(discKept(), disc.src === 'all' ? 'Entdecken (alle Ergebnisse)' : 'Entdecken', 'discover');
+    case 'discstart': if (tourney && !tourney.done && !confirm('Das laufende Battle wird dabei ersetzt. Fortfahren?')) return; shown = null; { const no = tasteNo(), out = disc.tracks.filter(t => no[t.id]).map(t => t.id); return startTourney(disc.tracks.slice(), disc.src === 'all' ? 'Entdecken (alle Ergebnisse)' : 'Entdecken', 'discover', out); }
     case 'dtoggle': { const no = tasteNo(), id = el.dataset.id, t = disc.tracks.find(x => x.id === id); if (!t) return; if (no[id]) delete no[id]; else no[id] = { id, n: t.n, a: t.a, as: artistsOf(t), uri: t.uri }; LS.set('tasteNo', no); return discRefresh(); }
     case 'dkeepall': { const no = tasteNo(); disc.tracks.forEach(t => delete no[t.id]); LS.set('tasteNo', no); return discRefresh(); }
     case 'discplaylist': return saveDiscoverPlaylist();
