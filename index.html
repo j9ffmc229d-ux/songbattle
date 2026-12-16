@@ -1224,7 +1224,7 @@ async function pmap(items, n, fn) {
   }));
   return res;
 }
-let searchErr = null, rateStop = false, lastReq = 0, onRateWait = null;
+let searchErr = null, plainQ = false, rateStop = false, lastReq = 0, onRateWait = null;
 async function throttle(ms = 140) { const w = lastReq + ms - Date.now(); lastReq = Math.max(Date.now(), lastReq + ms); if (w > 0) await sleep(w); }
 // Demo: unendlich viele erfundene Künstler, damit man das Weiterwachsen des Künstler-Netzes sieht
 const demoHash = str => [...str].reduce((s, c) => s * 31 + c.charCodeAt(0) >>> 0, 7);
@@ -1256,7 +1256,7 @@ async function searchPage(q, off) {
 // ohne market=from_token: das verlangt eine weitere Erlaubnis (user-read-private) → „Insufficient client scope“
 async function searchArtistTracks(name, mem) {
   const k = 'a:' + name.toLowerCase(), off = (mem[k] || 0);
-  const items = demo ? (await sleep(15), demoSearch(name, off)) : await searchPage(`artist:"${name}"`, off);
+  const items = demo ? (await sleep(15), demoSearch(name, off)) : await searchPage(plainQ ? name : `artist:"${name}"`, off);
   mem[k] = items.length < 10 || off >= 90 ? 0 : off + 10;    // erschöpft → wieder von vorne (Gespieltes fällt ohnehin raus)
   return items;
 }
@@ -1269,7 +1269,7 @@ async function searchRemixes(name, mem) {
 }
 async function searchGenre(g, mem) {
   const k = 'g:' + g, off = (mem[k] || 0);
-  const items = demo ? [] : await searchPage(`genre:"${g}"`, off);
+  const items = demo || plainQ ? [] : await searchPage(`genre:"${g}"`, off);
   mem[k] = items.length < 10 || off >= 190 ? 0 : off + 10;
   return items;
 }
@@ -1327,6 +1327,16 @@ async function discover(T, target = 128, allRes = false) {
       return pmap(keys, 2, async k => { if (rateStop) return null; searched.add(k); const r = await fn(k); msg(`${label} … ${++done}/${keys.length}`); return r; });
     };
     // Stufe 1: deine Künstler (und gut bewertete neu entdeckte)
+    if (!lvl1.length) throw new Error('Noch keine Lieblingskünstler im Profil – spiele zuerst ein Battle mit deinen Lieblingssongs.');
+    if (!demo) {                                               // Probe: klappt die Suche überhaupt? Sonst sofort mit Grund abbrechen
+      msg('Prüfe die Spotify-Suche …');
+      const probe = q => api(`/search?q=${encodeURIComponent(q)}&type=track&limit=5`, { quiet: true });
+      try { await probe(`artist:"${disp[lvl1[0]]}"`); plainQ = false; }
+      catch (e) {
+        if (e.auth || e.status === 429) throw e;
+        try { await probe(disp[lvl1[0]]); plainQ = true; } catch (e2) { throw e2; }
+      }
+    }
     const h1 = await crawl(lvl1, 'Suche bei deinen Lieblingskünstlern', async k => match(await searchArtistTracks(disp[k], mem), k));
     lvl1.forEach((k, i) => (h1[i] || []).forEach(x => { raws.push(x); (x.artists || []).forEach(a => a.name.toLowerCase() === k ? (idOf[k] = a.id) : link(a, sc[k] * .45, `arbeitet mit ${disp[k]}`)); }));
     // Remixer deiner Top-Künstler
@@ -1389,8 +1399,14 @@ async function discover(T, target = 128, allRes = false) {
     if (pick.length < target) toast(rateStop ? `Spotify hat gebremst – erst einmal ${pick.length} Songs. Später „↻ Neu suchen“ für mehr.` : `Nur ${pick.length} passende neue Songs gefunden.`);
   } catch (e) {
     LS.set('searchMem', mem);
-    if (!e.auth) LS.set('lastErr', { at: Date.now(), where: 'Entdecken', status: e.status || 0, msg: e.message });
-    view = allRes || !T ? 'home' : 'result'; render(); errToast(e);
+    if (!e.auth) LS.set('lastErr', { at: Date.now(), where: e.where || 'Entdecken', status: e.status || 0, msg: e.message });
+    view = allRes || !T ? 'home' : 'result'; render();
+    if (e.auth || e.status === 403 && /scope|registered/i.test(e.message)) return errToast(e);
+    const wait = e.status === 429 && e.retryAfter ? (e.retryAfter > 90 ? `etwa ${Math.ceil(e.retryAfter / 60)} Minuten` : `etwa ${e.retryAfter} Sekunden`) : '';
+    sheet(`<h2 style="margin-top:0">🔍 Suche hat nicht geklappt</h2>
+      <p class="small">${e.status === 429 ? `Spotify hat Songbattle wegen zu vieler Anfragen kurz gesperrt. Versuch es in ${wait} noch einmal.` : esc(e.message)}</p>
+      <p class="small muted">Technisch: ${esc(e.where || 'Entdecken')} → ${esc(String(e.status || '–'))} ${esc(e.message)}</p>
+      <button class="btn primary" data-act="closesheet">OK</button>`);
   } finally { onRateWait = null; }
 }
 const discKept = () => { const no = tasteNo(); return disc.tracks.filter(t => !no[t.id]); };
