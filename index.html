@@ -1172,7 +1172,7 @@ function tasteProfileAll() {
   return { sc, disp, ranked: Object.values(tr).map(t => ({ t })), count: res.length };
 }
 async function discoverAll() {
-  if (!LS.get('results', []).some(r => r && r.done)) return toast('Spiele zuerst ein Battle – daraus entsteht dein Geschmacksprofil.');
+  if (!library || !library.tracks.length) return toast('Lade zuerst deine Lieblingssongs.');
   if (tourney && !tourney.done && !confirm('Das laufende Battle wird durch die 128 neuen Songs ersetzt. Fortfahren?')) return;
   shown = null;
   await discover(null, 128, true);
@@ -1423,7 +1423,7 @@ function renderDiscover() {
   const d = disc;
   app.innerHTML = `
     <div class="top"><button class="icon-btn" data-act="home" aria-label="Zurück">←</button><div class="logo">🔍 Entdecken</div><span style="width:44px"></span></div>
-    <div class="panel small"><b>${d.tracks.length} neue Songs</b>, ${d.src === 'all' ? 'passend zu allen bisherigen Ergebnissen.' : `passend zu deinem Ranking („${esc(d.label)}“).`} ${d.stats.newSongs != null ? `<b>${d.stats.newSongs} Songs von ${d.stats.newArt} neuen Künstlern</b>, gefunden über Kollaborationen, Remixe und Genres deiner ${d.stats.a1} Top-Künstler (Netz: ${d.stats.net} Künstler).` : `Ausgewählt nach deinen ${d.stats.a1} bestbewerteten Künstlern.`} Songs aus deinen Lieblingssongs und schon gespielte sind nicht dabei.</div>
+    <div class="panel small"><b>${d.tracks.length} neue Songs</b>, ${d.src === 'all' ? 'passend zu deinen Lieblingssongs und allen bisherigen Ergebnissen.' : `passend zu deinem Ranking („${esc(d.label)}“).`} ${d.stats.newSongs != null ? `<b>${d.stats.newSongs} Songs von ${d.stats.newArt} neuen Künstlern</b>, gefunden über Kollaborationen, Remixe und Genres deiner ${d.stats.a1} Top-Künstler (Netz: ${d.stats.net} Künstler).` : `Ausgewählt nach deinen ${d.stats.a1} bestbewerteten Künstlern.`} Songs aus deinen Lieblingssongs und schon gespielte sind nicht dabei.</div>
     <div class="panel small">👀 <b>Vor dem Start aussortieren:</b> Tippe Songs an, die du nicht im Battle haben willst (🚫). Sie werden <b>disqualifiziert</b> (spielen nicht mit, landen im Ergebnis auf dem letzten Platz), aus dem Geschmacksprofil ausgeschlossen und nie wieder vorgeschlagen. Nochmal tippen nimmt sie wieder auf.</div>
     <div id="discbtns">${discButtons()}</div>
     <button class="btn" data-act="discplaylist">${d.playlist ? '✓ Als Playlist gespeichert – nochmal speichern' : '💾 Als Spotify-Playlist speichern'}</button>
@@ -1584,7 +1584,7 @@ function renderHome() {
     </div>
     ${running ? `<div class="panel"><b>⏸ Laufendes Battle</b><div class="small muted">${roundLabel(tourney)} · ${playedOf(tourney)} von ${totalDuels(tourney)} Duellen gespielt</div>
       <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" data-act="resume">Fortsetzen</button><button class="btn ghost" style="margin:0;flex:.5" data-act="discard">Verwerfen</button></div></div>` : ''}
-    ${library && results.some(r => r && r.done) ? `<div class="panel"><b>🔍 Neue Songs entdecken</b><div class="small muted" style="margin:4px 0 10px">128 Songs, die noch nicht in deinen Lieblingssongs sind – passend zu allen ${results.filter(r => r && r.done).length} bisherigen Ergebnissen${Object.keys(tasteNo()).length ? `, ohne ${Object.keys(tasteNo()).length} ausgeschlossene` : ''}.</div>
+    ${library ? `<div class="panel"><b>🔍 Neue Songs entdecken</b><div class="small muted" style="margin:4px 0 10px">128 Songs, die noch nicht in deinen Lieblingssongs sind – passend zu deinen ${library.tracks.length} Lieblingssongs${results.some(r => r && r.done) ? ` und ${results.filter(r => r && r.done).length} bisherigen Ergebnissen` : ''}${Object.keys(tasteNo()).length ? `, ohne ${Object.keys(tasteNo()).length} ausgeschlossene` : ''}.</div>
       <button class="btn primary" data-act="discall" style="margin:0">🔍 128 neue Songs finden</button></div>` : ''}
     ${library ? `
     <h2>Neues Battle</h2>
