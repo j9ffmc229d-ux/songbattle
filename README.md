@@ -111,6 +111,8 @@ Tippe auf der Startseite oben auf **❤️ … Lieblingssongs**:
 - Sortieren nach Gesamt, Neueste, Titel oder Künstler; Suche in deinen Lieblingssongs; ▶ Vorschau.
 - **Entfernen:** Songs per Checkbox auswählen → 🗑 entfernen (mit Rückfrage). Unter „Zuletzt entfernt“ kannst du sie wiederherstellen.
 - **➕ Song hinzufügen:** Song oder Künstler bei Spotify suchen und mit ➕ zu den Lieblingssongs hinzufügen.
+- **💡 Vorschlag für dich:** Darunter schlägt Songbattle einen neuen, passenden Song nach dem anderen vor (▶ zum Reinhören). Du entscheidest: **🚫 Ausschließen** (aus dem Geschmacksprofil, kommt nie wieder), **⏭ Überspringen**, **📌 Vormerken** oder **❤️ Hinzufügen** (direkt in die Lieblingssongs). Neue Vorschläge werden automatisch nachgeladen.
+- **📌 Vorgemerkt:** Auf der Startseite unter „Neues Battle“ gibt es den Reiter **📌 Vorgemerkt (N)**. Dort stehen alle vorgemerkten Songs (✕ entfernt einen, „➕ Weitere Songs vormerken“ führt zu den Vorschlägen). Mit **⚔️ Battle mit N vorgemerkten Songs starten** spielen sie gegeneinander; danach sind sie nicht mehr vorgemerkt.
 - In jeder Rangliste markiert ❤️ die Songs, die schon in deinen Lieblingssongs sind; „❤️ Songs zu Lieblingssongs hinzufügen“ gibt es bei jedem Ergebnis.
 
 ## Sicherung in Spotify (nichts geht verloren)

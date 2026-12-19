@@ -178,7 +178,7 @@ let shown = null;                               // archiviertes Ergebnis, das ge
 let playing = null;                             // uri, die gerade läuft
 let devices = [];
 let view = 'home';
-const opts = Object.assign({ size: 'all', mode: 'random', year: 'all', start: 30000, autoplay: false, player: 'app', format: 'swiss', rounds: 3, cut: 32 }, LS.get('opts', {}));
+const opts = Object.assign({ src: 'liked', size: 'all', mode: 'random', year: 'all', start: 30000, autoplay: false, player: 'app', format: 'swiss', rounds: 3, cut: 32 }, LS.get('opts', {}));
 const saveOpts = () => LS.set('opts', opts);
 
 // ---------- Auth (PKCE, ohne Server) ----------
@@ -514,7 +514,8 @@ const ctrlHtml = tr => `
     </div>
   </div>`;
 function trackByUri(uri) {
-  if (view === 'lib' && lm) return ((library && library.tracks) || []).concat(lm.sres || [], LS.get('removed', []).flatMap(x => x.tracks)).find(t => t.uri === uri) || null;
+  if (view === 'home') { const t = LS.get('pinned', []).find(x => x.uri === uri); if (t) return t; }
+  if (view === 'lib' && lm) return ((library && library.tracks) || []).concat(lm.sres || [], LS.get('sugQ', []), LS.get('removed', []).flatMap(x => x.tracks)).find(t => t.uri === uri) || null;
   if (view === 'discover' && disc) return disc.tracks.find(t => t.uri === uri) || null;
   if (view === 'result' || view === 'cleanup' || view === 'addlib' || view === 'taste') { const T = view === 'cleanup' && cl ? cl.T : view === 'addlib' && ad ? ad.T : view === 'taste' && ts ? ts.T : shown || tourney; const e = T && T.done && ranking(T).find(x => x.t.uri === uri); if (e) return e.t; }
   if (view === 'result' && shown) return null;
@@ -714,6 +715,7 @@ function startTourney(list, label, kind, preDq) {
     Object.values(tasteNo()).filter(t => !pre.has(t.id)).forEach(t => no.add(t));   // ausgeschlossene Songs nie wieder vorschlagen
     list = list.filter(t => d.find(t) || no.find(t) ? false : (d.add(t), true));
     rememberDiscovered(list);
+    if (label === '📌 Vorgemerkte Songs') { const inB = new Set(list.map(t => t.id)); LS.set('pinned', LS.get('pinned', []).filter(t => !inB.has(t.id))); }
   }
   const p = list || pool();
   if (p.length < 2) return toast('Zu wenige Songs für ein Battle.');
@@ -1462,11 +1464,11 @@ async function genresOf(ids) {
 // Kollaborationen (und deren Kollaborationen), Remixer, Genres. Jede Stufe wird schwächer gewichtet.
 // Neu entdeckte Künstler, die dir im Entdecken-Battle gefallen, werden selbst zu Ausgangspunkten (lernt mit).
 // Jede Suche blättert weiter, Gespieltes fällt raus – so gehen die Songs nicht aus.
-async function discover(T, target = 128, allRes = false) {
+async function discover(T, target = 128, allRes = false, bg = false) {
   if (!allRes && (!T || !T.done)) return;
   if (!allRes) archiveResult(T);
-  view = 'loading'; render('Dein Geschmacksprofil wird berechnet …');
-  const msg = m => { const el = $('#loadmsg'); if (el) el.textContent = m; };
+  if (!bg) { view = 'loading'; render('Dein Geschmacksprofil wird berechnet …'); }
+  const msg = m => { if (bg) return; const el = $('#loadmsg'); if (el) el.textContent = m; };
   searchErr = null; rateStop = false;
   onRateWait = s => msg(`Spotify bremst kurz – warte ${s} s …`);
   const mem = LS.get('searchMem', {});
@@ -1478,7 +1480,8 @@ async function discover(T, target = 128, allRes = false) {
     })();
     const known = new Set(), knownDup = dupIndex();
     // bekannt = nie vorschlagen: Lieblingssongs, gespielte, entfernte und ausgeschlossene (🚫) Songs, auch als andere Version
-    [...((library && library.tracks) || []), ...ranked.map(e => e.t), ...LS.get('removed', []).flatMap(x => x.tracks), ...Object.values(tasteNo())]
+    [...((library && library.tracks) || []), ...ranked.map(e => e.t), ...LS.get('removed', []).flatMap(x => x.tracks), ...Object.values(tasteNo()),
+      ...LS.get('sugQ', []), ...LS.get('sugSeen', []), ...LS.get('pinned', [])]
       .forEach(t => { known.add(t.id); knownDup.add(t); });
     LS.get('discSeen', []).forEach(k => { const [n, a] = k.split('|'); knownDup.add({ n, as: (a || '').split(',') }); });
     const noArt = new Set(Object.values(tasteNo()).flatMap(t => artistsOf(t).map(x => x.toLowerCase())));
@@ -1563,6 +1566,7 @@ async function discover(T, target = 128, allRes = false) {
       if (!take(x, cx) && !take(y, cy) && !take(all, 5)) break;
     }
     if (!pick.length) throw searchErr || new Error('Keine passenden neuen Songs gefunden. Bitte später noch einmal versuchen.');
+    if (bg) return pick.map(c => Object.assign(c.t, { why: c.why }));
     const newArt = new Set(pick.filter(c => c.isNew).map(c => c.art)).size;
     disc = { tracks: pick.map(c => Object.assign(c.t, { why: c.why })), at: Date.now(), src: allRes ? 'all' : T.startedAt, label: allRes ? 'alle bisherigen Ergebnisse' : T.label,
       stats: { a1: lvl1.length, net: Object.keys(net).length, newArt, newSongs: pick.filter(c => c.isNew).length, found: all.length } };
@@ -1572,6 +1576,7 @@ async function discover(T, target = 128, allRes = false) {
   } catch (e) {
     LS.set('searchMem', mem);
     if (!e.auth) LS.set('lastErr', { at: Date.now(), where: e.where || 'Entdecken', status: e.status || 0, msg: e.message });
+    if (bg) throw e;
     view = allRes || !T ? 'home' : 'result'; render();
     if (e.auth || e.status === 403 && /scope|registered/i.test(e.message)) return errToast(e);
     const wait = e.status === 429 && e.retryAfter ? (e.retryAfter > 90 ? `etwa ${Math.ceil(e.retryAfter / 60)} Minuten` : `etwa ${e.retryAfter} Sekunden`) : '';
@@ -1734,6 +1739,7 @@ function renderLib() {
     <h2>➕ Song hinzufügen</h2>
     <form class="row" style="gap:8px;margin-bottom:8px" onsubmit="return false"><input type="search" id="lmsq" placeholder="Song oder Künstler bei Spotify suchen" value="${esc(lm.sq)}" autocomplete="off" style="flex:1;margin:0"><button class="chip" data-act="lmsearch" type="submit">Suchen</button></form>
     <div class="panel" style="padding:6px 14px${lm.sres.length || lm.busy || lm.sq ? '' : ';display:none'}" id="lmsresbox"><ul class="list" id="lmsres">${libSearchRows()}</ul></div>
+    <div id="sugbox">${sugCard()}</div>
     <h2>Deine Lieblingssongs</h2>
     <input type="search" id="lmq" placeholder="In deinen Lieblingssongs suchen" value="${esc(lm.q)}" autocomplete="off" style="margin-bottom:10px">
     <div class="seg" style="margin-bottom:10px">${sorts.map(([k, l]) => `<button data-act="lmsort" data-k="${k}"${lm.sort === k ? ' class="on"' : ''}>${l}</button>`).join('')}</div>
@@ -1746,6 +1752,54 @@ function renderLib() {
   libRefresh();
   if (miniTrack && pb && pb.uri === miniTrack.uri) setMini(miniTrack); else miniTrack = null;
   updateProgress();
+  if (LS.get('sugQ', []).length < 3) sugFill();
+}
+// ---------- Vorschläge: ein Song nach dem anderen ----------
+let sugBusy = false, sugErr = '';
+function sugCard() {
+  const q = LS.get('sugQ', []), t = q[0], pins = LS.get('pinned', []).length;
+  const foot = `<div class="small muted" style="margin-top:10px">${pins ? `📌 ${pins} vorgemerkt – auf der Startseite unter „Neues Battle → 📌 Vorgemerkt“` : '📌 Vorgemerkte Songs findest du auf der Startseite unter „Neues Battle → 📌 Vorgemerkt“'}${q.length > 1 ? ` · ${q.length - 1} weitere Vorschläge bereit` : ''}</div>`;
+  if (!t) return `<div class="panel"><div class="small muted">💡 Vorschlag für dich</div><div style="margin-top:8px">${sugBusy ? 'Suche passende neue Songs …' : sugErr ? `Gerade keine Vorschläge: ${esc(sugErr)} <button class="chip" data-act="sugretry">Nochmal</button>` : 'Keine Vorschläge.'}</div>${foot}</div>`;
+  const b = (act, label, extra = '') => `<button class="btn${extra}" data-act="sug" data-k="${act}" style="margin:0;padding:12px 8px;font-size:15px">${label}</button>`;
+  return `<div class="panel"><div class="small muted">💡 Vorschlag für dich</div>
+    <ul class="list" style="margin:4px 0 8px"><li style="border:0">${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}</div><div class="s" style="white-space:normal">${esc(t.why || '')}</div></div>
+      <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button></li></ul>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${b('no', '🚫 Ausschließen', ' ghost')}${b('skip', '⏭ Überspringen', ' ghost')}${b('pin', '📌 Vormerken')}${b('like', '❤️ Hinzufügen', ' primary')}</div>${foot}</div>`;
+}
+function sugRefresh() { const el = $('#sugbox'); if (el) el.innerHTML = sugCard(); updatePlaying(); }
+async function sugFill() {
+  if (sugBusy || !library) return;
+  sugBusy = true; sugErr = ''; sugRefresh();
+  try {
+    const found = await discover(null, 25, true, true) || [];
+    const q = LS.get('sugQ', []), have = new Set(q.map(t => t.id));
+    found.forEach(t => { if (!have.has(t.id)) { have.add(t.id); q.push(t); } });
+    LS.set('sugQ', q);
+  } catch (e) { sugErr = e.status === 429 ? 'Spotify bremst gerade, später nochmal versuchen.' : e.message; }
+  sugBusy = false; sugRefresh();
+}
+async function sugAct(k) {
+  const q = LS.get('sugQ', []), t = q[0]; if (!t) return;
+  if (k === 'like') {
+    if (needScope(canModify(), {})) return;
+    try { await libraryChange('PUT', [t]); } catch (e) { return errToast(e); }
+    library.tracks.push(Object.assign({}, t, { ad: new Date().toISOString() })); LS.set('library', library); libStats(true);
+    toast(`„${t.n}“ zu deinen Lieblingssongs hinzugefügt ❤️`);
+  } else if (k === 'no') {
+    const no = tasteNo(); no[t.id] = { id: t.id, n: t.n, a: t.a, as: artistsOf(t), uri: t.uri }; LS.set('tasteNo', no);
+    rememberDiscovered([t]);
+    toast(`„${t.n}“ aus dem Geschmacksprofil ausgeschlossen`);
+  } else if (k === 'pin') {
+    const pins = LS.get('pinned', []); if (!pins.some(x => x.id === t.id)) pins.push(t); LS.set('pinned', pins);
+    toast(`📌 „${t.n}“ vorgemerkt (${LS.get('pinned', []).length} für die nächste Runde)`);
+  } else {
+    const seen = LS.get('sugSeen', []); seen.push({ id: t.id, n: t.n, a: t.a, as: artistsOf(t) }); LS.set('sugSeen', seen.slice(-2000));
+  }
+  q.shift(); LS.set('sugQ', q);
+  if (pb && pb.uri === t.uri && q[0]) { setMini(q[0]); play(q[0]); }   // lief die Vorschau, gleich den nächsten anspielen
+  if (k === 'like') libRefresh();
+  sugRefresh();
+  if (q.length < 3) sugFill();
 }
 async function libSearch() {
   const q = ($('#lmsq') || {}).value || ''; lm.sq = q.trim(); if (!lm.sq) { lm.sres = []; return libRefresh(); }
@@ -1827,6 +1881,19 @@ function sheet(html) {
 }
 function closeSheet() { const s = $('.sheet-bg'); if (s) s.remove(); }
 const cover = (t, cls = '') => t.img ? `<img class="${cls}" src="${esc(t.img)}" alt="" loading="lazy">` : `<div class="ph ${cls}">${t.e || '🎵'}</div>`;
+// Reiter „📌 Vorgemerkt“: Songs, die du bei den Vorschlägen vorgemerkt hast, als eigene Runde
+function pinnedBlock() {
+  const pins = LS.get('pinned', []), n = pins.length;
+  return `<div class="hint" style="margin-top:8px">Hier sammeln sich die Songs, die du unter <b>❤️ Lieblingssongs → 💡 Vorschlag</b> mit <b>📌 Vormerken</b> markierst. Sie spielen dann in einem eigenen Battle gegeneinander.</div>
+    <div class="panel" style="padding:6px 14px">${n ? `<ul class="list">${pins.map(t => `<li>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}</div></div>
+      <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button><button class="rowplay" data-act="pinrm" data-id="${esc(t.id)}" aria-label="Nicht mehr vormerken">✕</button></li>`).join('')}</ul>` : '<div class="small muted" style="padding:10px 0">Noch keine Songs vorgemerkt.</div>'}</div>
+    <button class="btn" data-act="pinmore">➕ Weitere Songs vormerken</button>
+    <div class="label">Modus</div>
+    ${seg('format', [['swiss', '📊 Schweizer System'], ['ko', '⚔️ K.-o.']])}
+    ${opts.format === 'swiss' ? `<div class="label">Vorrunden (Duelle pro Song)</div>${seg('rounds', [[3, '3'], [4, '4'], [5, '5'], [6, '6']])}` : ''}
+    <div style="margin-top:16px"><button class="btn primary" data-act="pinstart"${n < 2 ? ' disabled' : ''}>⚔️ Battle mit ${n} vorgemerkten Songs starten</button></div>
+    ${n < 2 ? '<div class="hint">Mindestens 2 Songs vormerken.</div>' : '<div class="hint">Nach dem Start sind die Songs nicht mehr vorgemerkt; gefallen sie dir, nimm sie im Ergebnis zu deinen Lieblingssongs auf.</div>'}`;
+}
 const seg = (key, items) => `<div class="seg">${items.map(([v, l, dis]) => `<button class="${String(opts[key]) === String(v) ? 'on' : ''}" data-act="opt" data-k="${key}" data-v="${v}" ${dis ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
 const fmtDate = ts => new Date(ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
 
@@ -1884,6 +1951,8 @@ function renderHome() {
       <button class="btn primary" data-act="discall" style="margin:0">🔍 128 neue Songs finden</button></div>` : ''}
     ${library ? `
     <h2>Neues Battle</h2>
+    ${seg('src', [['liked', '❤️ Lieblingssongs'], ['pinned', `📌 Vorgemerkt (${LS.get('pinned', []).length})`]])}
+    ${opts.src === 'pinned' ? pinnedBlock() : `
     <div class="label">Songs aus</div>
     <select data-act="year">
       <option value="all" ${opts.year === 'all' ? 'selected' : ''}>Allen Favoriten (${n})</option>
@@ -1910,7 +1979,7 @@ function renderHome() {
     ${seg('start', [[0, 'Anfang'], [30000, '0:30'], [60000, '1:00'], ['mid', 'Mitte']])}` : ''}
     <div class="row" style="margin-top:12px"><div><b>Auto-Play</b><div class="small muted">Song links/oben startet bei jedem neuen Duell</div></div>
       <label class="switch"><input type="checkbox" data-act="autoplay" ${opts.autoplay ? 'checked' : ''}><span></span></label></div>
-    <div style="margin-top:16px"><button class="btn primary" data-act="start">⚔️ Battle starten (${sizeOf(p)} Songs · ${duelsFor(sizeOf(p))} Duelle)</button></div>
+    <div style="margin-top:16px"><button class="btn primary" data-act="start">⚔️ Battle starten (${sizeOf(p)} Songs · ${duelsFor(sizeOf(p))} Duelle)</button></div>`}
     ` : `<button class="btn primary" data-act="reload">❤️ Lieblingssongs laden</button>`}
     ${disc ? `<div class="panel row" data-act="opendisc" style="cursor:pointer"><div><b>🔍 Entdecken: ${disc.tracks.length} neue Songs</b><div class="small muted">passend zu „${esc(disc.label)}“ · ${fmtDate(disc.at)}</div></div><span class="muted">›</span></div>` : ''}
     ${results.length ? `<h2>Gespeicherte Ergebnisse</h2><div class="panel" style="padding:6px 14px"><ul class="list">${results.map((x, i) => `
@@ -2072,6 +2141,15 @@ document.addEventListener('click', async e => {
     case 'discover': { const T = shown || tourney; return discover(T); }
     case 'discall': return discoverAll();
     case 'libopen': return openLib();
+    case 'sug': return sugAct(el.dataset.k);
+    case 'pinrm': LS.set('pinned', LS.get('pinned', []).filter(t => t.id !== el.dataset.id)); return render();
+    case 'pinmore': openLib(); { const b = $('#sugbox'); if (b) b.scrollIntoView({ block: 'center' }); } return;
+    case 'pinstart': {
+      const pins = LS.get('pinned', []); if (pins.length < 2) return;
+      if (tourney && !tourney.done && !confirm('Das laufende Battle wird dabei ersetzt. Fortfahren?')) return;
+      shown = null; return startTourney(pins.slice(), '📌 Vorgemerkte Songs', 'discover');
+    }
+    case 'sugretry': return sugFill();
     case 'lmback': lm = null; view = 'home'; return render();
     case 'lmtoggle': { const id = el.dataset.id; lm.sel.has(id) ? lm.sel.delete(id) : lm.sel.add(id); return libRefresh(); }
     case 'lmall': libList().L.forEach(t => lm.sel.add(t.id)); return libRefresh();
