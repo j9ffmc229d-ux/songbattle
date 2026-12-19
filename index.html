@@ -178,7 +178,8 @@ let shown = null;                               // archiviertes Ergebnis, das ge
 let playing = null;                             // uri, die gerade läuft
 let devices = [];
 let view = 'home';
-const opts = Object.assign({ src: 'liked', size: 'all', mode: 'random', year: 'all', start: 30000, autoplay: false, player: 'app', format: 'swiss', rounds: 3, cut: 32 }, LS.get('opts', {}));
+const opts = Object.assign({ src: 'liked', size: 'all', mode: 'random', year: 'all', start: 0, autoplay: false, player: 'app', format: 'swiss', rounds: 3, cut: 32 }, LS.get('opts', {}));
+if (!opts.startV2) { opts.start = 0; opts.startV2 = true; LS.set('opts', opts); }   // Songs starten am Anfang (früherer Standard: 0:30)
 const saveOpts = () => LS.set('opts', opts);
 
 // ---------- Auth (PKCE, ohne Server) ----------
