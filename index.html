@@ -1845,6 +1845,8 @@ function setMini(tr) {
   app.insertAdjacentHTML('beforeend', '<div class="mini-space"></div>' + miniHtml(miniTrack));
   updatePlaying(); updateProgress();
 }
+let libIdCache = null;
+const libIds = () => { const L = (library && library.tracks) || []; if (!libIdCache || libIdCache.src !== L || libIdCache.n !== L.length) libIdCache = { src: L, n: L.length, s: new Set(L.map(t => t.id)) }; return libIdCache.s; };
 function renderResult() {
   const T = shown || tourney, r = ranking(T), c = T.champion;
   const fmtInfo = T.format === 'rr' ? ` · Top ${T.parent.k} jeder gegen jeden` : T.parent ? ` · Top ${T.parent.k} Schweizer System` : T.format === 'swiss' ? ` · ${T.rounds} Vorrunden${T.cut ? ' + Top ' + T.cut : ''}` : '';
@@ -1869,9 +1871,10 @@ function renderResult() {
     <button class="btn ghost" data-act="taste">🧭 Geschmacksprofil anpassen${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} ausgeschlossen)` : ''}</button>
     <button class="btn ghost" data-act="cleanup">🧹 Schwache Songs aus Lieblingssongs entfernen</button>`}
     <h2>Rangliste · ${r.length} Songs${fmtInfo}</h2>
+    <div class="small muted" style="margin:-6px 4px 8px">❤️ = schon in deinen Lieblingssongs (${r.filter(e => libIds().has(e.t.id)).length} von ${r.length})</div>
     ${T.players && T.format === 'swiss' ? `<div class="hint" style="margin-bottom:8px">Die <b>Wertung</b> berücksichtigt, wie stark die Gegner waren: Eine Niederlage gegen einen Top-Song kostet wenig, ein Sieg gegen ihn bringt viel. Gegner: ✓ gewonnen, ✗ verloren, Zahl = deren Platz.${ratingsOf(T).estimated ? ' <b>*</b> Bei diesem älteren Ergebnis wurde nicht gespeichert, wer welches Duell gewann. ✓/✗ sind aus den Bilanzen sicher abgeleitet, „·“ ist offen und wird geschätzt.' : ''}</div>` : ''}
     <div class="panel" style="padding:6px 14px"><ul class="list">${r.map((e, i) => `
-      <li${T.parent && e.place === T.parent.k + 1 && r[i - 1] && r[i - 1].place <= T.parent.k ? ' style="border-top:2px dashed var(--gold)"' : ''}><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.info ? '<br>' + esc(e.info).replace(/\n/g, '<br>') : ''}</div></div>
+      <li${T.parent && e.place === T.parent.k + 1 && r[i - 1] && r[i - 1].place <= T.parent.k ? ' style="border-top:2px dashed var(--gold)"' : ''}><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div>${libIds().has(e.t.id) ? '<span class="libmark" title="In deinen Lieblingssongs">❤️</span> ' : ''}<b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${e.info ? '<br>' + esc(e.info).replace(/\n/g, '<br>') : ''}</div></div>
       <button class="rowplay" data-act="rowplay" data-uri="${esc(e.t.uri)}" aria-label="Vorschau abspielen">▶</button>
       ${e.t.id.startsWith('demo') ? '' : `<a href="https://open.spotify.com/track/${esc(e.t.id)}" target="_blank" rel="noopener" aria-label="In Spotify öffnen">↗</a>`}</li>`).join('')}</ul></div>
     <button class="btn" data-act="home" style="margin-top:8px">⚔️ Zum Start / neues Battle</button>`;
