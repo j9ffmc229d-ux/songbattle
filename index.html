@@ -385,6 +385,7 @@ async function playConnect(track, isRetry, pos) {
   try {
     await api('/me/player/play?device_id=' + encodeURIComponent(dev.id), { method: 'PUT', body: { uris: [track.uri], position_ms: Math.round(pos) } });
     setPb(track, pos, false); updateDeviceChip();
+    setTimeout(() => pb && pb.uri === track.uri && syncPlayer(true, pos), 1500);   // echte Position von Spotify übernehmen
   } catch (e) {
     if ((e.status === 404 || e.status === 502) && !isRetry) {   // Gerät schläft oder ID hat sich geändert
       try { await fetchDevices(); } catch { }
@@ -400,16 +401,22 @@ async function playConnect(track, isRetry, pos) {
   }
 }
 // Fortschritt regelmäßig mit Spotify abgleichen (falls in der Spotify-App gespult/pausiert wurde)
-setInterval(async () => {
-  if (!pb || demo || opts.player !== 'app' || document.visibilityState !== 'visible' || Date.now() - pb.cmdAt < 2500) return;
+async function syncPlayer(force, wantPos) {
+  if (!pb || demo || opts.player !== 'app' || document.visibilityState !== 'visible' || (!force && Date.now() - pb.cmdAt < 2500)) return;
   try {
-    const st = await api('/me/player');
+    const st = await api('/me/player', { quiet: true });
     if (!st || !st.item || !pb) return;
+    // Spotify hat den Startpunkt ignoriert (startet bei 0): einmal nachspulen, damit Song und Anzeige übereinstimmen
+    if (wantPos > 5000 && st.item.uri === pb.uri && st.is_playing && st.progress_ms < wantPos - 5000) {
+      const dev = chosenDevice();
+      try { await api('/me/player/seek?position_ms=' + Math.round(wantPos) + (dev ? '&device_id=' + encodeURIComponent(dev.id) : ''), { method: 'PUT', quiet: true }); Object.assign(pb, { pos: wantPos, at: Date.now() }); updateProgress(); return; } catch { }
+    }
     if (st.item.uri !== pb.uri) { if (st.is_playing) { pb = null; playing = null; updatePlaying(); updateProgress(); } return; }
     Object.assign(pb, { pos: st.progress_ms, at: Date.now(), paused: !st.is_playing, dur: st.item.duration_ms });
-    playing = pb.paused ? null : pb.uri; updatePlaying();
+    playing = pb.paused ? null : pb.uri; updatePlaying(); updateProgress();
   } catch { }
-}, 4000);
+}
+setInterval(() => syncPlayer(false), 4000);
 // iOS legt die Spotify-App schlafen, wenn sie im Hintergrund nichts spielt. Dann kurz öffnen.
 function openWakeSheet(track, pos) {
   pendingTrack = track; pendingPos = pos;
