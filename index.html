@@ -1645,7 +1645,7 @@ function renderAdd() {
   const quick = [3, 8, 16, 32].filter(k => k <= all.length);
   app.innerHTML = `
     <div class="top"><button class="icon-btn" data-act="adback" aria-label="Zurück">←</button><div class="logo">❤️ Hinzufügen</div><span style="width:44px"></span></div>
-    <div class="panel small">Wähle die Songs aus diesem Entdecken-Battle, die in deine <b>Spotify-Lieblingssongs</b> sollen. Tippe auf einen Song, um ihn an- oder abzuwählen, ▶ spielt eine Vorschau.</div>
+    <div class="panel small">Wähle die Songs aus diesem Ergebnis, die in deine <b>Spotify-Lieblingssongs</b> sollen. Songs mit ❤️ sind schon drin. Tippe auf einen Song, um ihn an- oder abzuwählen, ▶ spielt eine Vorschau.</div>
     <div class="label">Schnellauswahl</div>
     <div class="seg">${quick.map(k => `<button data-act="adtop" data-k="${k}">Top ${k}</button>`).join('')}<button data-act="adtop" data-k="0">Keine</button></div>
     <div class="panel row" style="margin-top:12px"><div><b>${sel.length} Songs ausgewählt</b><div class="small muted">${sel.length ? 'Plätze ' + sel.slice(0, 6).map(e => e.place).join(', ') + (sel.length > 6 ? ' …' : '') : 'keiner'}</div></div></div>
@@ -1865,6 +1865,7 @@ function renderResult() {
     <button class="btn" data-act="discall">🔍 128 weitere neue Songs finden</button>
     <button class="btn ghost" data-act="taste">🧭 Geschmacksprofil anpassen${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} ausgeschlossen)` : ''}</button>`
       : `<button class="btn" data-act="discover">🔍 128 neue Songs nach diesem Ranking finden</button>
+    <button class="btn" data-act="addsheet">❤️ Songs zu Lieblingssongs hinzufügen</button>
     <button class="btn ghost" data-act="taste">🧭 Geschmacksprofil anpassen${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} ausgeschlossen)` : ''}</button>
     <button class="btn ghost" data-act="cleanup">🧹 Schwache Songs aus Lieblingssongs entfernen</button>`}
     <h2>Rangliste · ${r.length} Songs${fmtInfo}</h2>
