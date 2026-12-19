@@ -1755,9 +1755,26 @@ function renderLib() {
   if (LS.get('sugQ', []).length < 3) sugFill();
 }
 // ---------- Vorschläge: ein Song nach dem anderen ----------
-let sugBusy = false, sugErr = '';
+let sugBusy = false, sugErr = '', sugActing = false;
+// Vorschlagsliste bereinigen: nichts, was übersprungen, ausgeschlossen, vorgemerkt, schon gespielt oder in den
+// Lieblingssongs ist – auch nicht als andere Version (Remix, Live, feat.) – und keine Songs ausgeschlossener Künstler.
+function sugClean(q) {
+  const given = !!q; q = q || LS.get('sugQ', []);
+  const no = tasteNo(), bad = dupIndex(), mine = dupIndex(), ids = new Set();
+  [...((library && library.tracks) || []), ...Object.values(no), ...LS.get('sugSeen', []), ...LS.get('pinned', [])].forEach(t => { ids.add(t.id); bad.add(t); });
+  LS.get('discSeen', []).forEach(k => { const [n, a] = k.split('|'); bad.add({ n, as: (a || '').split(',') }); });
+  const libArt = new Set(((library && library.tracks) || []).flatMap(t => artistsOf(t).map(x => x.toLowerCase())));
+  const noArt = new Set(Object.values(no).flatMap(t => artistsOf(t).map(x => x.toLowerCase())).filter(a => !libArt.has(a)));
+  const out = q.filter(t => {
+    if (!t || ids.has(t.id) || bad.find(t) || mine.find(t)) return false;
+    if (artistsOf(t).some(a => noArt.has(a.toLowerCase()))) return false;
+    mine.add(t); return true;
+  });
+  if (given || out.length !== q.length) LS.set('sugQ', out);
+  return out;
+}
 function sugCard() {
-  const q = LS.get('sugQ', []), t = q[0], pins = LS.get('pinned', []).length;
+  const q = sugClean(), t = q[0], pins = LS.get('pinned', []).length;
   const foot = `<div class="small muted" style="margin-top:10px">${pins ? `📌 ${pins} vorgemerkt – auf der Startseite unter „Neues Battle → 📌 Vorgemerkt“` : '📌 Vorgemerkte Songs findest du auf der Startseite unter „Neues Battle → 📌 Vorgemerkt“'}${q.length > 1 ? ` · ${q.length - 1} weitere Vorschläge bereit` : ''}</div>`;
   if (!t) return `<div class="panel"><div class="small muted">💡 Vorschlag für dich</div><div style="margin-top:8px">${sugBusy ? 'Suche passende neue Songs …' : sugErr ? `Gerade keine Vorschläge: ${esc(sugErr)} <button class="chip" data-act="sugretry">Nochmal</button>` : 'Keine Vorschläge.'}</div>${foot}</div>`;
   const b = (act, label, extra = '') => `<button class="btn${extra}" data-act="sug" data-k="${act}" style="margin:0;padding:12px 8px;font-size:15px">${label}</button>`;
@@ -1772,17 +1789,18 @@ async function sugFill() {
   sugBusy = true; sugErr = ''; sugRefresh();
   try {
     const found = await discover(null, 25, true, true) || [];
-    const q = LS.get('sugQ', []), have = new Set(q.map(t => t.id));
-    found.forEach(t => { if (!have.has(t.id)) { have.add(t.id); q.push(t); } });
-    LS.set('sugQ', q);
+    sugClean(LS.get('sugQ', []).concat(found));
   } catch (e) { sugErr = e.status === 429 ? 'Spotify bremst gerade, später nochmal versuchen.' : e.message; }
   sugBusy = false; sugRefresh();
 }
 async function sugAct(k) {
-  const q = LS.get('sugQ', []), t = q[0]; if (!t) return;
+  if (sugActing) return;
+  const t = sugClean()[0]; if (!t) return;
   if (k === 'like') {
     if (needScope(canModify(), {})) return;
-    try { await libraryChange('PUT', [t]); } catch (e) { return errToast(e); }
+    sugActing = true; document.querySelectorAll('[data-act=sug]').forEach(b => b.disabled = true);
+    try { await libraryChange('PUT', [t]); } catch (e) { sugActing = false; sugRefresh(); return errToast(e); }
+    sugActing = false;
     library.tracks.push(Object.assign({}, t, { ad: new Date().toISOString() })); LS.set('library', library); libStats(true);
     toast(`„${t.n}“ zu deinen Lieblingssongs hinzugefügt ❤️`);
   } else if (k === 'no') {
@@ -1795,7 +1813,7 @@ async function sugAct(k) {
   } else {
     const seen = LS.get('sugSeen', []); seen.push({ id: t.id, n: t.n, a: t.a, as: artistsOf(t) }); LS.set('sugSeen', seen.slice(-2000));
   }
-  q.shift(); LS.set('sugQ', q);
+  const q = sugClean(LS.get('sugQ', []).filter(x => x.id !== t.id));   // frisch lesen: Nachladen kann inzwischen etwas angehängt haben
   if (pb && pb.uri === t.uri && q[0]) { setMini(q[0]); play(q[0]); }   // lief die Vorschau, gleich den nächsten anspielen
   if (k === 'like') libRefresh();
   sugRefresh();
