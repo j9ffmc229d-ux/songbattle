@@ -101,6 +101,8 @@ input.seek::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;
 .list .tx div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rec{font-size:13px;color:var(--gold);margin-top:6px;font-weight:600}
 .list .tx .s{font-size:13px;color:var(--muted)}
+.list li.librow{flex-wrap:wrap;row-gap:4px}
+.list li.librow .det{flex-basis:100%;padding-left:36px;font-size:12px;color:var(--muted);line-height:1.35}
 .list a{text-decoration:none;font-size:18px;padding:6px}
 .rowplay{width:38px;height:38px;border-radius:50%;border:0;background:var(--card2);color:var(--text);flex:none;font-size:14px;cursor:pointer}
 li.tsoff>.rk,li.tsoff>.tx,li.tsoff>.ph,li.tsoff>img{opacity:.4;filter:grayscale(1)}
@@ -279,13 +281,14 @@ async function loadLiked(onProgress) {
   return out;
 }
 async function refreshLibrary() {
+  const back = view === 'lib' && lm ? 'lib' : 'home';
   view = 'loading'; render('Lieblingssongs werden geladen …');
   try {
     const tracks = await loadLiked((d, t) => { const el = $('#loadmsg'); if (el) el.textContent = `${d} von ${t} Lieblingssongs geladen …`; });
     library = { tracks, loadedAt: Date.now() }; LS.set('library', library);
     toast(`${tracks.length} Lieblingssongs geladen`);
   } catch (e) { errToast(e); }
-  view = 'home'; render();
+  view = back; render();
 }
 
 // ---------- Demo-Daten ----------
@@ -511,6 +514,7 @@ const ctrlHtml = tr => `
     </div>
   </div>`;
 function trackByUri(uri) {
+  if (view === 'lib' && lm) return ((library && library.tracks) || []).concat(lm.sres || [], LS.get('removed', []).flatMap(x => x.tracks)).find(t => t.uri === uri) || null;
   if (view === 'discover' && disc) return disc.tracks.find(t => t.uri === uri) || null;
   if (view === 'result' || view === 'cleanup' || view === 'addlib' || view === 'taste') { const T = view === 'cleanup' && cl ? cl.T : view === 'addlib' && ad ? ad.T : view === 'taste' && ts ? ts.T : shown || tourney; const e = T && T.done && ranking(T).find(x => x.t.uri === uri); if (e) return e.t; }
   if (view === 'result' && shown) return null;
@@ -1262,7 +1266,7 @@ async function clRemove() {
   } catch (e) { if (e.status === 403) { LS.set('token', Object.assign(LS.get('token', {}), { scope: '' })); } errToast(e); }
   view = 'cleanup'; render();
 }
-async function clRestore(i) {
+async function clRestore(i, back) {
   const rm = LS.get('removed', []), x = rm[i]; if (!x || needScope()) return;
   if (!confirm(`${x.tracks.length} Songs wieder zu deinen Lieblingssongs hinzufügen?`)) return;
   view = 'loading'; render('Songs werden wiederhergestellt …');
@@ -1273,7 +1277,7 @@ async function clRestore(i) {
     library.tracks.push(...x.tracks.filter(t => !have.has(t.id))); LS.set('library', library);
     toast(`${x.tracks.length} Songs wiederhergestellt`);
   } catch (e) { errToast(e); }
-  view = 'cleanup'; render();
+  view = back || 'cleanup'; render();
 }
 
 // ---------- Entdecken: neue Songs passend zum Ranking ----------
@@ -1657,6 +1661,127 @@ function renderAdd() {
     <div style="position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));z-index:5"><button class="btn primary" data-act="addgo" ${sel.length ? '' : 'disabled'}>❤️ ${sel.length} Songs zu Lieblingssongs hinzufügen</button></div>`;
   updatePlaying();
 }
+// ---------- Lieblingssongs verwalten ----------
+let lm = null;   // { q, sort, sel:Set, sq, sres:[], busy }
+function openLib() { lm = { q: '', sort: 'total', sel: new Set(), sq: '', sres: [] }; libStats(true); view = 'lib'; render(); scrollTo(0, 0); }
+// Gesamt-Ranking: jedes Ergebnis gibt jedem Song einen Wert von +1 (Platz 1) bis −1 (letzter Platz).
+// Verfeinerte Ranglisten zählen doppelt (nur ihre neu gerankten Plätze), Entdecken-Battles halb.
+// Aus dem Geschmacksprofil ausgeschlossene Songs bekommen zusätzlich −1. Wenige Battles werden zur Mitte (0) hin gedämpft.
+function libStats(force) {
+  if (lm && lm.stats && !force) return lm.stats;
+  const res = LS.get('results', []).filter(r => r && r.done).sort((a, b) => b.startedAt - a.startedAt), no = tasteNo(), m = {};
+  for (const R of res) {
+    const r = ranking(R), n = r.length, f = R.parent ? 2 : R.kind === 'discover' ? .5 : 1;
+    const name = `${R.parent ? 'Top ' + R.parent.k + ' verfeinert' : R.kind === 'discover' ? 'Entdecken' : String(R.label || 'Battle')} ${fmtDate(R.startedAt).slice(0, 6)}`;
+    r.forEach(e => {
+      if (R.parent && e.place > R.parent.k) return;
+      const w = n > 1 ? 1 - 2 * (e.place - 1) / (n - 1) : 1, x = m[e.t.id] || (m[e.t.id] = { s: 0, c: 0, items: [] });
+      x.s += w * f; x.c += f; x.items.push(`${e.place}./${n} ${name}${/disqualifiziert/.test(e.info || '') ? ' 🚫' : ''}`);
+    });
+  }
+  Object.keys(no).forEach(id => { const x = m[id] || (m[id] = { s: 0, c: 0, items: [] }); x.s -= 1; x.c += 1; });
+  const L = ((library && library.tracks) || []).slice();
+  const sc = {}; L.forEach(t => { const x = m[t.id]; sc[t.id] = x ? x.s / (x.c + .5) : 0; });
+  L.sort((a, b) => sc[b.id] - sc[a.id] || (b.ad || '').localeCompare(a.ad || ''));
+  const pos = {}; L.forEach((t, i) => pos[t.id] = i + 1);
+  const st = { m, pos, res: res.length };
+  if (lm) lm.stats = st;
+  return st;
+}
+function libList() {
+  const q = lm.q.trim().toLowerCase(), st = libStats(), pl = st.pos;
+  let L = ((library && library.tracks) || []).slice();
+  if (q) L = L.filter(t => (t.n + ' ' + t.a + ' ' + (t.al || '')).toLowerCase().includes(q));
+  const cmp = { new: (a, b) => (b.ad || '').localeCompare(a.ad || ''), title: (a, b) => a.n.localeCompare(b.n, 'de'), artist: (a, b) => a.a.localeCompare(b.a, 'de') || a.n.localeCompare(b.n, 'de'),
+    total: (a, b) => (pl[a.id] || 1e9) - (pl[b.id] || 1e9) }[lm.sort];
+  return { L: L.sort(cmp), pl, st };
+}
+function libRows() {
+  const { L, pl, st } = libList(), no = tasteNo();
+  if (!L.length) return '<li><div class="tx muted">Kein Song gefunden.</div></li>';
+  return L.map(t => { const on = lm.sel.has(t.id), x = st.m[t.id], sc = x ? x.s / (x.c + .5) : 0;
+    const det = x && x.items.length ? `Wert ${sc >= 0 ? '+' : '−'}${Math.abs(sc).toFixed(2)} aus ${x.items.length} Battle${x.items.length === 1 ? '' : 's'}: ${esc(x.items.slice(0, 4).join(' · '))}${x.items.length > 4 ? ' …' : ''}` : 'noch in keinem Battle';
+    return `<li class="librow" data-act="lmtoggle" data-id="${esc(t.id)}" style="cursor:pointer"><span style="font-size:22px;flex:none">${on ? '☑️' : '⬜️'}</span><span class="rk">${pl[t.id]}.</span>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}${t.ad ? ' · seit ' + fmtDate(Date.parse(t.ad)) : ''}</div></div>
+      <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button>
+      <div class="det">${no[t.id] ? '🚫 nicht im Geschmacksprofil · ' : ''}${det}</div></li>`; }).join('');
+}
+function libSearchRows() {
+  if (lm.busy) return '<li><div class="tx muted">Suche läuft …</div></li>';
+  if (!lm.sres.length) return lm.sq ? '<li><div class="tx muted">Nichts gefunden.</div></li>' : '';
+  const have = libIds();
+  return lm.sres.map(t => { const got = have.has(t.id);
+    return `<li>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}${t.al ? ' · ' + esc(t.al) : ''}</div></div>
+      <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button>
+      ${got ? '<span style="font-size:20px;padding:0 6px" title="Schon in Lieblingssongs">❤️</span>' : `<button class="rowplay" data-act="lmadd" data-id="${esc(t.id)}" aria-label="Zu Lieblingssongs hinzufügen">➕</button>`}</li>`; }).join('');
+}
+function libFoot() {
+  const n = lm.sel.size;
+  return n ? `<button class="btn primary" data-act="lmremove" style="background:linear-gradient(90deg,#e5484d,#c2185b)">🗑 ${n} Song${n === 1 ? '' : 's'} aus Lieblingssongs entfernen</button>` : '';
+}
+function libRefresh() {
+  const set = (sel, h) => { const el = $(sel); if (el) el.innerHTML = h; };
+  set('#lmlist', libRows()); set('#lmfoot', libFoot()); set('#lmsres', libSearchRows());
+  set('#lmcount', `${libList().L.length} von ${library.tracks.length} Songs${lm.sel.size ? ` · ${lm.sel.size} ausgewählt` : ''}`);
+  updatePlaying();
+}
+function renderLib() {
+  libStats(true);
+  const removed = LS.get('removed', []);
+  const sorts = [['total', '🏆 Gesamt'], ['new', '🆕 Neueste'], ['title', 'Titel'], ['artist', 'Künstler']];
+  app.innerHTML = `
+    <div class="top"><button class="icon-btn" data-act="lmback" aria-label="Zurück">←</button><div class="logo">❤️ Lieblingssongs</div><span style="width:44px"></span></div>
+    <div class="panel row"><div><b>${library.tracks.length} Lieblingssongs</b><div class="small muted">geladen am ${fmtDate(library.loadedAt)}</div></div>${demo ? '' : '<button class="chip" data-act="reload">↻ Aktualisieren</button>'}</div>
+    <h2>➕ Song hinzufügen</h2>
+    <form class="row" style="gap:8px;margin-bottom:8px" onsubmit="return false"><input type="search" id="lmsq" placeholder="Song oder Künstler bei Spotify suchen" value="${esc(lm.sq)}" autocomplete="off" style="flex:1;margin:0"><button class="chip" data-act="lmsearch" type="submit">Suchen</button></form>
+    <div class="panel" style="padding:6px 14px${lm.sres.length || lm.busy || lm.sq ? '' : ';display:none'}" id="lmsresbox"><ul class="list" id="lmsres">${libSearchRows()}</ul></div>
+    <h2>Deine Lieblingssongs</h2>
+    <input type="search" id="lmq" placeholder="In deinen Lieblingssongs suchen" value="${esc(lm.q)}" autocomplete="off" style="margin-bottom:10px">
+    <div class="seg" style="margin-bottom:10px">${sorts.map(([k, l]) => `<button data-act="lmsort" data-k="${k}"${lm.sort === k ? ' class="on"' : ''}>${l}</button>`).join('')}</div>
+    <div class="small muted" style="margin:0 4px 8px">🏆 <b>Gesamt-Ranking</b> aus allen ${libStats().res} gespeicherten Ergebnissen: Jeder Platz zählt von +1 (erster) bis −1 (letzter), verfeinerte Ranglisten doppelt, Entdecken-Battles halb, Ausschluss aus dem Geschmacksprofil −1. Songs mit wenigen Battles rücken zur Mitte.</div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><span class="small muted" id="lmcount" style="flex:1"></span><button class="chip" data-act="lmall">Alle wählen</button><button class="chip" data-act="lmnone">Keine</button></div>
+    <div class="panel" style="padding:6px 14px"><ul class="list" id="lmlist"></ul></div>
+    ${removed.length ? `<h2>Zuletzt entfernt</h2><div class="panel" style="padding:6px 14px"><ul class="list">${removed.map((x, i) => `
+      <li><div class="tx"><div><b>${x.tracks.length} Song${x.tracks.length === 1 ? '' : 's'}</b> · ${fmtDate(x.at)}</div><div class="s">${esc(x.tracks.slice(0, 3).map(t => t.n).join(', '))}${x.tracks.length > 3 ? ' …' : ''}</div></div><button class="chip" data-act="lmrestore" data-i="${i}">↩ Wiederherstellen</button></li>`).join('')}</ul></div>` : ''}
+    <div style="position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));z-index:5" id="lmfoot"></div>`;
+  libRefresh();
+  if (miniTrack && pb && pb.uri === miniTrack.uri) setMini(miniTrack); else miniTrack = null;
+  updateProgress();
+}
+async function libSearch() {
+  const q = ($('#lmsq') || {}).value || ''; lm.sq = q.trim(); if (!lm.sq) { lm.sres = []; return libRefresh(); }
+  lm.busy = true; const box = $('#lmsresbox'); if (box) box.style.display = ''; libRefresh();
+  try {
+    let items;
+    if (demo) { await sleep(200); items = demoSearch(lm.sq, 0, 'artist'); }
+    else { const j = await api(`/search?q=${encodeURIComponent(lm.sq)}&type=track&limit=10`); items = (j && j.tracks && j.tracks.items) || []; }
+    lm.sres = items.filter(x => x && x.id && !x.is_local).map(x => slim(x));
+  } catch (e) { lm.sres = []; errToast(e); }
+  lm.busy = false; libRefresh();
+}
+async function libAdd(id) {
+  const t = lm.sres.find(x => x.id === id); if (!t || needScope(canModify(), {})) return;
+  try {
+    await libraryChange('PUT', [t]);
+    library.tracks.push(Object.assign({}, t, { ad: new Date().toISOString() })); LS.set('library', library); libStats(true);
+    toast(`„${t.n}“ zu deinen Lieblingssongs hinzugefügt ❤️`);
+  } catch (e) { errToast(e); }
+  libRefresh();
+}
+async function libRemove() {
+  const tracks = library.tracks.filter(t => lm.sel.has(t.id));
+  if (!tracks.length || needScope()) return;
+  if (!confirm(`${tracks.length} Song${tracks.length === 1 ? '' : 's'} aus deinen Spotify-Lieblingssongs entfernen?\n\n${tracks.slice(0, 5).map(t => '• ' + t.n + ' – ' + t.a).join('\n')}${tracks.length > 5 ? '\n…' : ''}\n\nUnter „Zuletzt entfernt“ kannst du sie wiederherstellen (das ursprüngliche Hinzufüge-Datum geht dabei verloren).`)) return;
+  view = 'loading'; render(`${tracks.length} Songs werden entfernt …`);
+  try {
+    await libraryChange('DELETE', tracks);
+    const rm = LS.get('removed', []); rm.unshift({ at: Date.now(), tracks }); LS.set('removed', rm.slice(0, 10));
+    const ids = new Set(tracks.map(t => t.id));
+    library.tracks = library.tracks.filter(t => !ids.has(t.id)); LS.set('library', library);
+    lm.sel.clear(); libStats(true);
+    toast(`${tracks.length} Songs entfernt – du hast jetzt ${library.tracks.length} Lieblingssongs`);
+  } catch (e) { if (e.status === 403) LS.set('token', Object.assign(LS.get('token', {}), { scope: '' })); errToast(e); }
+  view = 'lib'; render();
+}
 async function addSelected() {
   const have = new Set(((library && library.tracks) || []).map(t => t.id));
   const tracks = ranking(ad.T).map(e => e.t).filter(t => ad.sel.has(t.id) && !have.has(t.id));
@@ -1715,6 +1840,7 @@ function render(msg) {
   if (view === 'settings') return renderSettings();
   if (view === 'cleanup' && cl) return renderCleanup();
   if (view === 'addlib' && ad) return renderAdd();
+  if (view === 'lib' && lm && library) return renderLib();
   if (view === 'taste' && ts) return renderTaste();
   if (view === 'discover' && disc) return renderDiscover();
   if (view === 'battle' && tourney && !tourney.done) { syncDq(); if (tourney.done) { view = 'result'; return renderResult(); } return renderBattle(); }
@@ -1746,8 +1872,8 @@ function renderHome() {
     <div class="top"><div class="logo">⚔️ <span>Songbattle</span></div>
       <div style="display:flex;gap:8px;align-items:center">${opts.player === 'app' ? '<button id="devchip" class="chip" data-act="devices">…</button>' : ''}<button class="icon-btn" data-act="settings" aria-label="Einstellungen">⚙️</button></div></div>
     ${demo ? `<div class="panel small" style="border:1px dashed var(--gold)">🧪 <b>Demo-Modus</b> – Beispieldaten, Wiedergabe wird simuliert. <a href="#" data-act="exitdemo">Beenden</a></div>` : ''}
-    <div class="panel row">
-      <div><b>❤️ ${n.toLocaleString('de-DE')} Lieblingssongs</b><div class="small muted">${library ? 'geladen am ' + fmtDate(library.loadedAt) : 'noch nicht geladen'}</div></div>
+    <div class="panel row"${library ? ' data-act="libopen" style="cursor:pointer"' : ''}>
+      <div><b>❤️ ${n.toLocaleString('de-DE')} Lieblingssongs${library ? ' <span class="muted">›</span>' : ''}</b><div class="small muted">${library ? 'geladen am ' + fmtDate(library.loadedAt) + ' · tippen zum Verwalten' : 'noch nicht geladen'}</div></div>
       ${demo ? '' : `<button class="chip" data-act="reload">↻ ${library ? 'Aktualisieren' : 'Laden'}</button>`}
     </div>
     ${loggedIn() && !demo && !canBackup() ? `<div class="panel"><b>☁️ Ergebnisse in Spotify sichern</b><div class="small muted" style="margin:4px 0 10px">Damit nichts verloren geht, auch nicht nach „Verlauf löschen“: Songbattle sichert jedes Ergebnis automatisch als private Playlist „Songbattle · …“ in deinem Spotify-Konto und stellt alles nach einer neuen Anmeldung wieder her. Dafür einmal neu anmelden.</div><button class="btn primary" data-act="bkon" style="margin:0">☁️ Sicherung einschalten</button></div>`
@@ -1945,6 +2071,16 @@ document.addEventListener('click', async e => {
     case 'refinesheet': return openRefineSheet();
     case 'discover': { const T = shown || tourney; return discover(T); }
     case 'discall': return discoverAll();
+    case 'libopen': return openLib();
+    case 'lmback': lm = null; view = 'home'; return render();
+    case 'lmtoggle': { const id = el.dataset.id; lm.sel.has(id) ? lm.sel.delete(id) : lm.sel.add(id); return libRefresh(); }
+    case 'lmall': libList().L.forEach(t => lm.sel.add(t.id)); return libRefresh();
+    case 'lmnone': lm.sel.clear(); return libRefresh();
+    case 'lmsort': lm.sort = el.dataset.k; document.querySelectorAll('[data-act=lmsort]').forEach(b => b.classList.toggle('on', b === el)); return libRefresh();
+    case 'lmsearch': return libSearch();
+    case 'lmadd': return libAdd(el.dataset.id);
+    case 'lmremove': return libRemove();
+    case 'lmrestore': return clRestore(+el.dataset.i, 'lib');
     case 'bkon': if (tourney && !tourney.done) LS.set('tourney', tourney); return login(true);
     case 'opendisc': shown = null; view = 'discover'; return render();
     case 'discstart': if (tourney && !tourney.done && !confirm('Das laufende Battle wird dabei ersetzt. Fortfahren?')) return; shown = null; { const no = tasteNo(), out = disc.tracks.filter(t => no[t.id]).map(t => t.id); return startTourney(disc.tracks.slice(), disc.src === 'all' ? 'Entdecken (alle Ergebnisse)' : 'Entdecken', 'discover', out); }
@@ -2003,6 +2139,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.id === 'tsq' && ts) { ts.q = el.value; return tasteRefresh(); }
+  if (el.id === 'lmq' && lm) { lm.q = el.value; return libRefresh(); }
   if (!el.classList.contains('seek')) return;
   dragging = el.dataset.uri;
   const c = el.closest('.card'); c.querySelector('.cur').textContent = fmtTime(+el.value);

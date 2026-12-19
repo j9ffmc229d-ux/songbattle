@@ -103,6 +103,16 @@ Danach kannst du:
 
 Im Ergebnis des Entdecken-Battles übernimmst du mit **❤️ Top-Songs zu Lieblingssongs hinzufügen** die Gewinner direkt: In der Liste hakst du jeden Song einzeln an oder ab (▶ spielt eine Vorschau), die Schnellauswahl Top 3/8/16/32 setzt die Haken auf einmal. Songs, die schon in deinen Lieblingssongs sind, tragen ein ❤️.
 
+## Lieblingssongs verwalten
+
+Tippe auf der Startseite oben auf **❤️ … Lieblingssongs**:
+
+- **🏆 Gesamt-Ranking:** Alle Lieblingssongs in einer Reihenfolge aus allen gespeicherten Ergebnissen. Jeder Platz zählt von +1 (erster) bis −1 (letzter), verfeinerte Ranglisten doppelt, Entdecken-Battles halb, ein Ausschluss aus dem Geschmacksprofil −1. Songs mit wenigen Battles rücken zur Mitte. Unter jedem Song steht der Wert und in welchen Battles er welchen Platz hatte.
+- Sortieren nach Gesamt, Neueste, Titel oder Künstler; Suche in deinen Lieblingssongs; ▶ Vorschau.
+- **Entfernen:** Songs per Checkbox auswählen → 🗑 entfernen (mit Rückfrage). Unter „Zuletzt entfernt“ kannst du sie wiederherstellen.
+- **➕ Song hinzufügen:** Song oder Künstler bei Spotify suchen und mit ➕ zu den Lieblingssongs hinzufügen.
+- In jeder Rangliste markiert ❤️ die Songs, die schon in deinen Lieblingssongs sind; „❤️ Songs zu Lieblingssongs hinzufügen“ gibt es bei jedem Ergebnis.
+
 ## Sicherung in Spotify (nichts geht verloren)
 
 Songbattle sichert automatisch in deinem Spotify-Konto, damit Ergebnisse auch nach „Verlauf löschen“, einem neuen iPhone oder einem anderen Browser erhalten bleiben:
