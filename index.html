@@ -230,7 +230,9 @@ async function getToken() {
 }
 function logout() { LS.del('token'); LS.del('library'); library = null; demo = false; LS.set('demo', false); view = 'home'; render(); }
 
+var rateUntil = 0;   // bis wann Spotify uns gebremst hat
 async function api(path, { method = 'GET', body, quiet } = {}, retry = true, tries = 0) {
+  if (quiet && method === 'GET' && Date.now() < rateUntil) { const e = new Error('Spotify bremst gerade'); e.status = 429; e.retryAfter = Math.ceil((rateUntil - Date.now()) / 1000); throw e; }
   const r = await fetch(API + path, {
     method,
     headers: Object.assign({ Authorization: 'Bearer ' + await getToken() }, body ? { 'Content-Type': 'application/json' } : {}),
@@ -239,6 +241,7 @@ async function api(path, { method = 'GET', body, quiet } = {}, retry = true, tri
   if (r.status === 401 && retry) { const t = LS.get('token'); t.exp = 0; LS.set('token', t); return api(path, { method, body, quiet }, false); }
   if (r.status === 429) {
     const ra = +r.headers.get('Retry-After') || 2;
+    rateUntil = Math.max(rateUntil, Date.now() + ra * 1000);
     if (ra <= 30 && tries < 2) { if (typeof onRateWait === 'function') onRateWait(ra); await sleep(ra * 1000 + 300); return api(path, { method, body, quiet }, retry, tries + 1); }
     const e = new Error(`Spotify bremst gerade zu viele Anfragen (bitte ${ra > 90 ? 'in ' + Math.ceil(ra / 60) + ' Minuten' : 'gleich'} noch einmal versuchen).`);
     e.status = 429; e.retryAfter = ra; e.where = method + ' ' + path.split('?')[0];
@@ -402,7 +405,7 @@ async function playConnect(track, isRetry, pos) {
 }
 // Fortschritt regelmäßig mit Spotify abgleichen (falls in der Spotify-App gespult/pausiert wurde)
 async function syncPlayer(force, wantPos) {
-  if (!pb || demo || opts.player !== 'app' || document.visibilityState !== 'visible' || (!force && Date.now() - pb.cmdAt < 2500)) return;
+  if (!pb || demo || opts.player !== 'app' || document.visibilityState !== 'visible' || Date.now() < rateUntil || (!force && Date.now() - pb.cmdAt < 2500)) return;
   try {
     const st = await api('/me/player', { quiet: true });
     if (!st || !st.item || !pb) return;
@@ -1511,7 +1514,7 @@ async function discover(T, target = 128, allRes = false, bg = false) {
     };
     // Stufe 1: deine Künstler (und gut bewertete neu entdeckte)
     if (!lvl1.length) throw new Error('Noch keine Lieblingskünstler im Profil – spiele zuerst ein Battle mit deinen Lieblingssongs.');
-    if (!demo) {                                               // Probe: klappt die Suche überhaupt? Sonst sofort mit Grund abbrechen
+    if (!demo && !bg) {                                        // Probe: klappt die Suche überhaupt? Sonst sofort mit Grund abbrechen
       msg('Prüfe die Spotify-Suche …');
       const probe = q => api(`/search?q=${encodeURIComponent(q)}&type=track&limit=5`, { quiet: true });
       try { await probe(`artist:"${disp[lvl1[0]]}"`); plainQ = false; }
@@ -1520,14 +1523,15 @@ async function discover(T, target = 128, allRes = false, bg = false) {
         try { await probe(disp[lvl1[0]]); plainQ = true; } catch (e2) { throw e2; }
       }
     }
-    const h1 = await crawl(lvl1, 'Suche bei deinen Lieblingskünstlern', async k => match(await searchArtistTracks(disp[k], mem), k));
-    lvl1.forEach((k, i) => (h1[i] || []).forEach(x => { raws.push(x); (x.artists || []).forEach(a => a.name.toLowerCase() === k ? (idOf[k] = a.id) : link(a, sc[k] * .45, `arbeitet mit ${disp[k]}`)); }));
+    const L1 = bg ? shuffle(lvl1).slice(0, 5) : lvl1;            // Vorschläge: nur wenige Anfragen pro Nachladen
+    const h1 = await crawl(L1, 'Suche bei deinen Lieblingskünstlern', async k => match(await searchArtistTracks(disp[k], mem), k));
+    L1.forEach((k, i) => (h1[i] || []).forEach(x => { raws.push(x); (x.artists || []).forEach(a => a.name.toLowerCase() === k ? (idOf[k] = a.id) : link(a, sc[k] * .45, `arbeitet mit ${disp[k]}`)); }));
     // Remixer deiner Top-Künstler
-    const rs = lvl1.slice(0, 8);
+    const rs = bg ? L1.slice(0, 2) : lvl1.slice(0, 8);
     const hr = await crawl(rs, 'Suche Remixe und neue Künstler', async k => match(await searchRemixes(disp[k], mem), k));
     rs.forEach((k, i) => (hr[i] || []).forEach(x => { raws.push(x); (x.artists || []).forEach(a => a.name.toLowerCase() !== k && link(a, sc[k] * .4, `Remix zu ${disp[k]}`)); }));
     // Genres deiner Top-Künstler
-    const seedIds = lvl1.slice(0, 20).filter(k => idOf[k]);
+    const seedIds = bg ? [] : lvl1.slice(0, 20).filter(k => idOf[k]);
     const gen = await genresOf(seedIds.map(k => idOf[k])), gw = {};
     seedIds.forEach(k => (gen[idOf[k]] || []).forEach(g => { gw[g] = gw[g] || { s: 0, m: 0 }; gw[g].s += sc[k]; gw[g].m = Math.max(gw[g].m, sc[k]); }));
     const topG = Object.keys(gw).sort((a, b) => gw[b].s - gw[a].s).slice(0, 5);
@@ -1537,7 +1541,7 @@ async function discover(T, target = 128, allRes = false, bg = false) {
     }
     // Stufe 2 und 3: neue Künstler aus dem Netz – und mit wem die wiederum arbeiten
     const nextNet = n => Object.keys(net).filter(k => !searched.has(k)).sort((a, b) => net[b] - net[a]).slice(0, n);
-    for (const [n, label] of [[24, 'Suche bei neuen, passenden Künstlern'], [12, 'Erweitere das Künstler-Netz']]) {
+    for (const [n, label] of bg ? [[5, '']] : [[24, 'Suche bei neuen, passenden Künstlern'], [12, 'Erweitere das Künstler-Netz']]) {
       const lv = nextNet(n); if (!lv.length) break;
       const h = await crawl(lv, label, async k => match(await searchArtistTracks(disp[k], mem), k));
       lv.forEach((k, i) => (h[i] || []).forEach(x => { raws.push(x); (x.artists || []).forEach(a => a.name.toLowerCase() !== k && link(a, net[k] * .45, `arbeitet mit ${disp[k]}`)); }));
@@ -1574,6 +1578,11 @@ async function discover(T, target = 128, allRes = false, bg = false) {
       if (!take(x, cx) && !take(y, cy) && !take(all, 5)) break;
     }
     if (!pick.length) throw searchErr || new Error('Keine passenden neuen Songs gefunden. Bitte später noch einmal versuchen.');
+    {                                                          // nicht gewählte Kandidaten als Vorrat für Vorschläge merken
+      const pool = LS.get('sugPool', []), have = new Set(pool.map(t => t.id));
+      all.filter(c => !used.has(c)).slice(0, 300).forEach(c => { if (!have.has(c.t.id)) { have.add(c.t.id); pool.push(Object.assign({}, c.t, { why: c.why })); } });
+      LS.set('sugPool', pool.slice(-400));
+    }
     if (bg) return pick.map(c => Object.assign(c.t, { why: c.why }));
     const newArt = new Set(pick.filter(c => c.isNew).map(c => c.art)).size;
     disc = { tracks: pick.map(c => Object.assign(c.t, { why: c.why })), at: Date.now(), src: allRes ? 'all' : T.startedAt, label: allRes ? 'alle bisherigen Ergebnisse' : T.label,
@@ -1766,25 +1775,52 @@ function renderLib() {
 let sugBusy = false, sugErr = '', sugActing = false;
 // Vorschlagsliste bereinigen: nichts, was übersprungen, ausgeschlossen, vorgemerkt, schon gespielt oder in den
 // Lieblingssongs ist – auch nicht als andere Version (Remix, Live, feat.) – und keine Songs ausgeschlossener Künstler.
-function sugClean(q) {
-  const given = !!q; q = q || LS.get('sugQ', []);
-  const no = tasteNo(), bad = dupIndex(), mine = dupIndex(), ids = new Set();
+function sugFilter(q, extraIds) {
+  const no = tasteNo(), bad = dupIndex(), seen = dupIndex(), mine = dupIndex(), ids = new Set(extraIds || []);
   [...((library && library.tracks) || []), ...Object.values(no), ...LS.get('sugSeen', []), ...LS.get('pinned', [])].forEach(t => { ids.add(t.id); bad.add(t); });
-  LS.get('discSeen', []).forEach(k => { const [n, a] = k.split('|'); bad.add({ n, as: (a || '').split(',') }); });
+  LS.get('discSeen', []).forEach(k => { const [n, a] = k.split('|'); seen.add({ n, as: (a || '').split(',') }); });
   const libArt = new Set(((library && library.tracks) || []).flatMap(t => artistsOf(t).map(x => x.toLowerCase())));
   const noArt = new Set(Object.values(no).flatMap(t => artistsOf(t).map(x => x.toLowerCase())).filter(a => !libArt.has(a)));
   const out = q.filter(t => {
-    if (!t || ids.has(t.id) || bad.find(t) || mine.find(t)) return false;
+    if (!t || ids.has(t.id) || bad.find(t) || mine.find(t) || (!t.fromBattle && seen.find(t))) return false;
     if (artistsOf(t).some(a => noArt.has(a.toLowerCase()))) return false;
     mine.add(t); return true;
   });
+  return out;
+}
+function sugClean(q) {
+  const given = !!q; q = q || LS.get('sugQ', []);
+  const out = sugFilter(q);
   if (given || out.length !== q.length) LS.set('sugQ', out);
+  return out;
+}
+// Vorrat: Kandidaten aus früheren Suchen (ohne neue Anfrage bei Spotify)
+function takePool(n, qIds) {
+  const pool = sugFilter(LS.get('sugPool', []), qIds), take = pool.slice(0, n);
+  LS.set('sugPool', pool.slice(n));
+  return take;
+}
+// Notreserve ohne Spotify-Anfrage: gut platzierte Songs aus deinen Entdecken-Battles, die noch nicht in den Lieblingssongs sind
+function battleFallback() {
+  const out = [];
+  LS.get('results', []).filter(r => r && r.done && r.kind === 'discover').forEach(R => {
+    const r = ranking(R), n = r.length;
+    r.filter(e => e.place <= Math.max(3, Math.ceil(n / 3)) && !/disqualifiziert|ausgeschlossen/.test(e.info || ''))
+      .forEach(e => out.push(Object.assign({}, e.t, { fromBattle: true, why: `Platz ${e.place} von ${n} in deinem Entdecken-Battle (${fmtDate(R.startedAt)}) – noch nicht in deinen Lieblingssongs` })));
+  });
   return out;
 }
 function sugCard() {
   const q = sugClean(), t = q[0], pins = LS.get('pinned', []).length;
   const foot = `<div class="small muted" style="margin-top:10px">${pins ? `📌 ${pins} vorgemerkt – auf der Startseite unter „Neues Battle → 📌 Vorgemerkt“` : '📌 Vorgemerkte Songs findest du auf der Startseite unter „Neues Battle → 📌 Vorgemerkt“'}${q.length > 1 ? ` · ${q.length - 1} weitere Vorschläge bereit` : ''}</div>`;
-  if (!t) return `<div class="panel"><div class="small muted">💡 Vorschlag für dich</div><div style="margin-top:8px">${sugBusy ? 'Suche passende neue Songs …' : sugErr ? `Gerade keine Vorschläge: ${esc(sugErr)} <button class="chip" data-act="sugretry">Nochmal</button>` : 'Keine Vorschläge.'}</div>${foot}</div>`;
+  if (!t) {
+    const mins = Math.ceil(Math.max(0, rateUntil - Date.now()) / 60000);
+    const txt = sugBusy ? 'Suche passende neue Songs …'
+      : sugErr === 'rate' || Date.now() < rateUntil ? `Spotify lässt gerade keine Suche zu. Neue Vorschläge kommen automatisch${mins > 1 ? ` in etwa ${mins} Minuten` : ' gleich'} – du musst nichts tun.`
+      : sugErr ? `Suche hat nicht geklappt (${esc(sugErr)}). Neue Vorschläge kommen automatisch. <button class="chip" data-act="sugretry">Jetzt versuchen</button>`
+      : 'Neue Vorschläge werden geladen …';
+    return `<div class="panel"><div class="small muted">💡 Vorschlag für dich</div><div style="margin-top:8px">${txt}</div>${foot}</div>`;
+  }
   const b = (act, label, extra = '') => `<button class="btn${extra}" data-act="sug" data-k="${act}" style="margin:0;padding:12px 8px;font-size:15px">${label}</button>`;
   return `<div class="panel"><div class="small muted">💡 Vorschlag für dich</div>
     <ul class="list" style="margin:4px 0 8px"><li style="border:0">${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}</div><div class="s" style="white-space:normal">${esc(t.why || '')}</div></div>
@@ -1792,14 +1828,23 @@ function sugCard() {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${b('no', '🚫 Ausschließen', ' ghost')}${b('skip', '⏭ Überspringen', ' ghost')}${b('pin', '📌 Vormerken')}${b('like', '❤️ Hinzufügen', ' primary')}</div>${foot}</div>`;
 }
 function sugRefresh() { const el = $('#sugbox'); if (el) el.innerHTML = sugCard(); updatePlaying(); }
+let sugTimer = null;
 async function sugFill() {
   if (sugBusy || !library) return;
   sugBusy = true; sugErr = ''; sugRefresh();
-  try {
-    const found = await discover(null, 25, true, true) || [];
-    sugClean(LS.get('sugQ', []).concat(found));
-  } catch (e) { sugErr = e.status === 429 ? 'Spotify bremst gerade, später nochmal versuchen.' : e.message; }
+  const qIds = () => LS.get('sugQ', []).map(t => t.id);
+  let q = sugClean(LS.get('sugQ', []).concat(takePool(15, qIds())));          // 1) Vorrat, ohne Anfrage
+  if (q.length < 5 && Date.now() >= rateUntil) {                               // 2) wenige neue Suchen
+    try { const found = await discover(null, 15, true, true) || []; q = sugClean(LS.get('sugQ', []).concat(found)); }
+    catch (e) { sugErr = e.status === 429 ? 'rate' : e.message; }
+  }
+  if (q.length < 3) q = sugClean(LS.get('sugQ', []).concat(battleFallback()));  // 3) Notreserve aus deinen Entdecken-Battles
   sugBusy = false; sugRefresh();
+  clearTimeout(sugTimer);
+  if (q.length < 5) {                                                          // später automatisch nachladen
+    const wait = Math.max(20000, rateUntil - Date.now() + 2000);
+    if (wait < 30 * 60000) sugTimer = setTimeout(() => { if (view === 'lib' && lm) sugFill(); }, wait);
+  }
 }
 async function sugAct(k) {
   if (sugActing) return;
