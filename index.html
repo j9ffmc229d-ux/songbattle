@@ -159,7 +159,7 @@ if (!localStorage.getItem('sb_clientId')) localStorage.setItem('sb_clientId', JS
 
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('sb_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('sb_' + k, JSON.stringify(v)); } catch (e) { console.warn('Speichern fehlgeschlagen', e); } if (k === 'tasteNo' || k === 'discSeenU') scheduleBackup(); },
+  set(k, v) { try { localStorage.setItem('sb_' + k, JSON.stringify(v)); } catch (e) { console.warn('Speichern fehlgeschlagen', e); } if (k === 'tasteNo' || k === 'discSeenU' || k === 'pinHist') scheduleBackup(); },
   del(k) { localStorage.removeItem('sb_' + k); }
 };
 const $ = s => document.querySelector(s);
@@ -525,7 +525,7 @@ const ctrlHtml = tr => `
     </div>
   </div>`;
 function trackByUri(uri) {
-  if (view === 'home') { const t = LS.get('pinned', []).find(x => x.uri === uri); if (t) return t; }
+  if (view === 'home') { const t = LS.get('pinned', []).find(x => x.uri === uri) || (LS.get('pinHist', []).find(x => x.t.uri === uri) || {}).t; if (t) return t; }
   if (view === 'lib' && lm) return ((library && library.tracks) || []).concat(lm.sres || [], LS.get('sugQ', []), LS.get('removed', []).flatMap(x => x.tracks)).find(t => t.uri === uri) || null;
   if (view === 'discover' && disc) return disc.tracks.find(t => t.uri === uri) || null;
   if (view === 'result' || view === 'cleanup' || view === 'addlib' || view === 'taste') { const T = view === 'cleanup' && cl ? cl.T : view === 'addlib' && ad ? ad.T : view === 'taste' && ts ? ts.T : shown || tourney; const e = T && T.done && ranking(T).find(x => x.t.uri === uri); if (e) return e.t; }
@@ -994,6 +994,16 @@ async function runBackup() {
       if (!bk.seen) { bk.seen = (await plCreate('Songbattle · Schon gespielt', `${BK_TAG};x=seen`)).id; LS.set('bk', bk); }
       await plAdd(bk.seen, su.slice(bk.seenN || 0)); bk.seenN = su.length; LS.set('bk', bk);
     }
+    // 4) Verlauf der vorgemerkten Songs (ganze Liste ersetzen; Tage in der Beschreibung)
+    const ph = LS.get('pinHist', []).filter(x => /^spotify:track:/.test(x.t.uri || ''));
+    const phSig = ph.length + ':' + ph.slice(-3).map(x => x.t.id + x.at).join(',');
+    if (ph.length && bk.histSig !== phSig) {
+      const groups = []; ph.forEach(x => { const d = x.at ? Math.floor(x.at / 864e5) : 0, g = groups[groups.length - 1]; if (g && g[0] === d) g[1]++; else groups.push([d, 1]); });
+      let desc = `${BK_TAG};x=hist;g=`; for (const [d, c] of groups) { const part = d.toString(36) + '.' + c.toString(36) + ','; if ((desc + part).length > 300) break; desc += part; }
+      if (!bk.hist) bk.hist = (await plCreate('Songbattle · Vorgemerkt-Verlauf', desc)).id;
+      else { try { await api(`/playlists/${bk.hist}`, { method: 'PUT', body: { description: desc }, quiet: true }); } catch (e) { if (e.auth || e.status === 429) throw e; } }
+      await plReplace(bk.hist, ph.map(x => x.t.uri)); bk.histSig = phSig; LS.set('bk', bk);
+    }
     bk.at = Date.now(); LS.set('bk', bk);
   } catch (e) {
     LS.set('lastErr', { at: Date.now(), where: 'Sicherung ' + (e.where || ''), status: e.status || 0, msg: e.message });
@@ -1016,6 +1026,17 @@ async function restoreFromSpotify(silent) {
       if (fresh) {                                              // neues Gerät / Daten gelöscht: Ausschlüsse übernehmen
         const no = tasteNo(); (await plRead(p.id)).forEach(t => { no[t.id] = no[t.id] || { id: t.id, n: t.n, a: t.a, as: artistsOf(t), uri: t.uri }; });
         localStorage.setItem('sb_tasteNo', JSON.stringify(no));
+      }
+      continue;
+    }
+    if (m.x === 'hist') {
+      bk.hist = bk.hist || p.id;
+      if (fresh) {
+        const tr = await plRead(p.id), days = [];
+        String(m.g || '').split(',').filter(Boolean).forEach(x => { const [d, c] = x.split('.').map(v => parseInt(v, 36)); for (let i = 0; i < c; i++) days.push(d); });
+        const h = LS.get('pinHist', []), have = new Set(h.map(x => x.t.id));
+        tr.forEach((t, i) => { if (!have.has(t.id)) { have.add(t.id); h.push({ t, at: days[i] ? days[i] * 864e5 + 432e5 : 0, dayOnly: true }); } });
+        h.sort((a, b) => a.at - b.at); localStorage.setItem('sb_pinHist', JSON.stringify(h));
       }
       continue;
     }
@@ -1861,7 +1882,7 @@ async function sugAct(k) {
     rememberDiscovered([t]);
     toast(`„${t.n}“ aus dem Geschmacksprofil ausgeschlossen`);
   } else if (k === 'pin') {
-    const pins = LS.get('pinned', []); if (!pins.some(x => x.id === t.id)) pins.push(t); LS.set('pinned', pins);
+    const pins = LS.get('pinned', []); if (!pins.some(x => x.id === t.id)) pins.push(t); LS.set('pinned', pins); histAdd(t);
     toast(`📌 „${t.n}“ vorgemerkt (${LS.get('pinned', []).length} für die nächste Runde)`);
   } else {
     const seen = LS.get('sugSeen', []); seen.push({ id: t.id, n: t.n, a: t.a, as: artistsOf(t) }); LS.set('sugSeen', seen.slice(-2000));
@@ -1952,6 +1973,47 @@ function sheet(html) {
 }
 function closeSheet() { const s = $('.sheet-bg'); if (s) s.remove(); }
 const cover = (t, cls = '') => t.img ? `<img class="${cls}" src="${esc(t.img)}" alt="" loading="lazy">` : `<div class="ph ${cls}">${t.e || '🎵'}</div>`;
+// ---------- Verlauf aller je vorgemerkten Songs ----------
+// Eintrag: { t, at } (at = Zeitpunkt des Vormerkens, 0 = unbekannt). Der Status wird immer frisch bestimmt.
+let histAll = false;
+function histAdd(t) {
+  const h = LS.get('pinHist', []), slimT = { id: t.id, uri: t.uri, n: t.n, a: t.a, as: artistsOf(t), al: t.al || '', img: t.img || '', d: t.d || 0, why: t.why || '' };
+  const i = h.findIndex(x => x.t.id === t.id); if (i >= 0) h.splice(i, 1);
+  h.push({ t: slimT, at: Date.now() }); LS.set('pinHist', h.slice(-3000));
+}
+function histMigrate() {                    // einmalig: übernehmen, was von früheren Vormerkungen noch da ist
+  if (LS.get('histV1', false)) return;
+  const h = LS.get('pinHist', []), have = new Set(h.map(x => x.t.id));
+  LS.get('results', []).filter(r => r && r.done && r.label === '📌 Vorgemerkte Songs').forEach(r => ranking(r).forEach(e => { if (!have.has(e.t.id)) { have.add(e.t.id); h.push({ t: e.t, at: r.startedAt, guess: true }); } }));
+  LS.get('pinned', []).forEach(t => { if (!have.has(t.id)) { have.add(t.id); h.push({ t, at: 0 }); } });
+  h.sort((a, b) => a.at - b.at);
+  LS.set('pinHist', h); LS.set('histV1', true);
+}
+function histStatus(t) {
+  if (libIds().has(t.id)) return { s: '❤️ in deinen Lieblingssongs' };
+  if (LS.get('pinned', []).some(x => x.id === t.id)) return { s: '📌 gerade vorgemerkt' };
+  const R = LS.get('results', []).find(r => r && r.done && r.label === '📌 Vorgemerkte Songs' && ranking(r).some(e => e.t.id === t.id));
+  const no = !!tasteNo()[t.id];
+  if (R) { const r = ranking(R), e = r.find(x => x.t.id === t.id); return { s: `⚔️ gespielt am ${fmtDate(R.startedAt)} · Platz ${e.place} von ${r.length}${no ? ' · 🚫 ausgeschlossen' : ''}`, again: !no }; }
+  if (no) return { s: '🚫 aus dem Geschmacksprofil ausgeschlossen' };
+  return { s: '✕ aus der Vormerkliste entfernt', again: true };
+}
+function histBlock() {
+  histMigrate();
+  const h = LS.get('pinHist', []).slice().reverse(); if (!h.length) return '';
+  const list = histAll ? h : h.slice(0, 40);
+  let last = null, rows = '';
+  list.forEach(x => {
+    const day = x.at ? fmtDate(x.at) + (x.guess ? 'g' : x.dayOnly ? 'd' : '') : 'vor dem Verlauf vorgemerkt (Datum unbekannt)';
+    if (day !== last) { rows += `<li style="border:0;padding:10px 0 2px"><b class="small">${x.at ? (x.guess ? 'spätestens ' : '') + fmtDate(x.at) + (x.guess || x.dayOnly ? '' : ' · ' + new Date(x.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr') : day}</b></li>`; last = day; }
+    const st = histStatus(x.t);
+    rows += `<li>${cover(x.t)}<div class="tx"><div><b>${esc(x.t.n)}</b></div><div class="s">${esc(x.t.a)}</div><div class="s" style="white-space:normal">${st.s}</div></div>
+      <button class="rowplay" data-act="rowplay" data-uri="${esc(x.t.uri)}" aria-label="Vorschau abspielen">▶</button>${st.again ? `<button class="rowplay" data-act="histpin" data-id="${esc(x.t.id)}" aria-label="Wieder vormerken">📌</button>` : ''}</li>`;
+  });
+  return `<h2>🕘 Verlauf · ${h.length} Songs je vorgemerkt</h2>
+    <div class="panel" style="padding:6px 14px"><ul class="list">${rows}</ul></div>
+    ${!histAll && h.length > list.length ? `<button class="btn ghost" data-act="histmore">Alle ${h.length} anzeigen</button>` : ''}`;
+}
 // Reiter „📌 Vorgemerkt“: Songs, die du bei den Vorschlägen vorgemerkt hast, als eigene Runde
 function pinnedBlock() {
   const pins = LS.get('pinned', []), n = pins.length;
@@ -1963,7 +2025,8 @@ function pinnedBlock() {
     ${seg('format', [['swiss', '📊 Schweizer System'], ['ko', '⚔️ K.-o.']])}
     ${opts.format === 'swiss' ? `<div class="label">Vorrunden (Duelle pro Song)</div>${seg('rounds', [[3, '3'], [4, '4'], [5, '5'], [6, '6']])}` : ''}
     <div style="margin-top:16px"><button class="btn primary" data-act="pinstart"${n < 2 ? ' disabled' : ''}>⚔️ Battle mit ${n} vorgemerkten Songs starten</button></div>
-    ${n < 2 ? '<div class="hint">Mindestens 2 Songs vormerken.</div>' : '<div class="hint">Nach dem Start sind die Songs nicht mehr vorgemerkt; gefallen sie dir, nimm sie im Ergebnis zu deinen Lieblingssongs auf.</div>'}`;
+    ${n < 2 ? '<div class="hint">Mindestens 2 Songs vormerken.</div>' : '<div class="hint">Nach dem Start sind die Songs nicht mehr vorgemerkt; gefallen sie dir, nimm sie im Ergebnis zu deinen Lieblingssongs auf.</div>'}
+    ${histBlock()}`;
 }
 const seg = (key, items) => `<div class="seg">${items.map(([v, l, dis]) => `<button class="${String(opts[key]) === String(v) ? 'on' : ''}" data-act="opt" data-k="${key}" data-v="${v}" ${dis ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
 const fmtDate = ts => new Date(ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
@@ -2213,6 +2276,8 @@ document.addEventListener('click', async e => {
     case 'discall': return discoverAll();
     case 'libopen': return openLib();
     case 'sug': return sugAct(el.dataset.k);
+    case 'histpin': { const h = LS.get('pinHist', []).find(x => x.t.id === el.dataset.id); if (!h) return; const pins = LS.get('pinned', []); if (!pins.some(x => x.id === h.t.id)) pins.push(h.t); LS.set('pinned', pins); histAdd(h.t); toast(`📌 „${h.t.n}“ wieder vorgemerkt`); return render(); }
+    case 'histmore': histAll = true; return render();
     case 'pinrm': LS.set('pinned', LS.get('pinned', []).filter(t => t.id !== el.dataset.id)); return render();
     case 'pinmore': openLib(); { const b = $('#sugbox'); if (b) b.scrollIntoView({ block: 'center' }); } return;
     case 'pinstart': {
