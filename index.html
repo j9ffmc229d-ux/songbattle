@@ -494,7 +494,7 @@ function updatePlaying() {
     c.classList.toggle('loaded', !!cur);
     c.querySelectorAll('.pbtn, .cbtn.play').forEach(b => b.textContent = on ? '❚❚' : '▶');
   });
-  document.querySelectorAll('.rowplay').forEach(b => {
+  document.querySelectorAll('.rowplay[data-act="rowplay"]').forEach(b => {
     const cur = pb && pb.uri === b.dataset.uri, on = cur && !pb.paused;
     b.textContent = on ? '❚❚' : '▶'; b.classList.toggle('on', !!cur);
     b.closest('li').classList.toggle('now', !!cur);
