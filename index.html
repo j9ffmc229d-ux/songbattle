@@ -1751,10 +1751,11 @@ function libRows() {
 function libSearchRows() {
   if (lm.busy) return '<li><div class="tx muted">Suche läuft …</div></li>';
   if (!lm.sres.length) return lm.sq ? '<li><div class="tx muted">Nichts gefunden.</div></li>' : '';
-  const have = libIds();
-  return lm.sres.map(t => { const got = have.has(t.id);
+  const have = libIds(), pins = new Set(LS.get('pinned', []).map(x => x.id));
+  return lm.sres.map(t => { const got = have.has(t.id), pin = pins.has(t.id);
     return `<li>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}${t.al ? ' · ' + esc(t.al) : ''}</div></div>
       <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button>
+      <button class="rowplay" data-act="lmpin" data-id="${esc(t.id)}" aria-label="Für neue Runde vormerken" style="${pin ? 'background:var(--accent,#8b5cf6)' : ''}">📌</button>
       ${got ? '<span style="font-size:20px;padding:0 6px" title="Schon in Lieblingssongs">❤️</span>' : `<button class="rowplay" data-act="lmadd" data-id="${esc(t.id)}" aria-label="Zu Lieblingssongs hinzufügen">➕</button>`}</li>`; }).join('');
 }
 function libFoot() {
@@ -2293,6 +2294,13 @@ document.addEventListener('click', async e => {
     case 'lmsort': lm.sort = el.dataset.k; document.querySelectorAll('[data-act=lmsort]').forEach(b => b.classList.toggle('on', b === el)); return libRefresh();
     case 'lmsearch': return libSearch();
     case 'lmadd': return libAdd(el.dataset.id);
+    case 'lmpin': {                       // Song aus der Suche vormerken (erneut tippen = nicht mehr vormerken)
+      const t = lm.sres.find(x => x.id === el.dataset.id); if (!t) return;
+      let pins = LS.get('pinned', []);
+      if (pins.some(x => x.id === t.id)) { pins = pins.filter(x => x.id !== t.id); LS.set('pinned', pins); toast(`„${t.n}“ nicht mehr vorgemerkt`); }
+      else { pins.push(t); LS.set('pinned', pins); histAdd(t); toast(`📌 „${t.n}“ vorgemerkt (${pins.length} für die nächste Runde)`); }
+      return libRefresh();
+    }
     case 'lmremove': return libRemove();
     case 'lmrestore': return clRestore(+el.dataset.i, 'lib');
     case 'bkon': if (tourney && !tourney.done) LS.set('tourney', tourney); return login(true);
