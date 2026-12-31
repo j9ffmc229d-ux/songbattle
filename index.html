@@ -2025,9 +2025,19 @@ function histBlock() {
     ${!histAll && h.length > list.length ? `<button class="btn ghost" data-act="histmore">Alle ${h.length} anzeigen</button>` : ''}`;
 }
 // Reiter „📌 Vorgemerkt“: Songs, die du bei den Vorschlägen vorgemerkt hast, als eigene Runde
+// Übersicht: wie viele Songs für Songbattle gesperrt sind (aufklappbar, antippen = entsperren)
+function blockedOverview() {
+  const L = Object.values(tasteNo()).reverse(), n = L.length;
+  if (!n) return '<div class="panel small">🔒 Noch keine Songs gesperrt.</div>';
+  const lib = libIds(), inLib = L.filter(t => lib.has(t.id)).length;
+  return `<div class="panel"><details><summary><b>🔒 ${n} Song${n === 1 ? '' : 's'} gesperrt</b><span class="small muted"> · ${inLib} davon in deinen Lieblingssongs, ${n - inLib} neue${n - inLib === 1 ? 'r Song' : ' Songs'}</span></summary>
+    <div class="small muted" style="margin:8px 0 4px">Gesperrte Songs kommen in Songbattle nie wieder vor. Antippen entsperrt einen Song.</div>
+    <ul class="list">${L.map(t => `<li data-act="tsunblock" data-id="${esc(t.id)}" style="cursor:pointer"><span style="font-size:20px;flex:none">🔒</span><div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}${lib.has(t.id) ? ' · ❤️' : ''}</div></div></li>`).join('')}</ul></details></div>`;
+}
 function pinnedBlock() {
   const pins = LS.get('pinned', []), n = pins.length;
   return `<div class="hint" style="margin-top:8px">Hier sammeln sich die Songs, die du unter <b>❤️ Lieblingssongs → 💡 Vorschlag</b> mit <b>📌 Vormerken</b> markierst. Sie spielen dann in einem eigenen Battle gegeneinander.</div>
+    ${blockedOverview()}
     <div class="panel" style="padding:6px 14px">${n ? `<ul class="list">${pins.map(t => `<li>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}</div></div>
       <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button><button class="rowplay" data-act="pinrm" data-id="${esc(t.id)}" aria-label="Nicht mehr vormerken">✕</button></li>`).join('')}</ul>` : '<div class="small muted" style="padding:10px 0">Noch keine Songs vorgemerkt.</div>'}</div>
     <button class="btn" data-act="pinmore">➕ Weitere Songs vormerken</button>
@@ -2328,7 +2338,7 @@ document.addEventListener('click', async e => {
     case 'taste': return openTaste(shown || tourney);
     case 'disctaste': { const res = LS.get('results', []); return openTaste(res.find(r => r.startedAt === disc.src) || res.find(r => r.done && r.kind !== 'discover')); }
     case 'tstoggle': { const no = tasteNo(), id = el.dataset.id; if (no[id]) { delete no[id]; LS.set('tasteNo', no); } else { const e = ranking(ts.T).find(x => x.t.id === id); if (!e) return; blockSong(e.t); } return tasteRefresh(); }
-    case 'tsunblock': { const no = tasteNo(), t = no[el.dataset.id]; if (!t || !confirm(`„${t.n}“ wieder entsperren?`)) return; delete no[t.id]; LS.set('tasteNo', no); return tasteRefresh(); }
+    case 'tsunblock': { const no = tasteNo(), t = no[el.dataset.id]; if (!t || !confirm(`„${t.n}“ wieder entsperren?`)) return; delete no[t.id]; LS.set('tasteNo', no); return view === 'taste' ? tasteRefresh() : render(); }
     case 'tsback': view = ts.from === 'discover' && disc ? 'discover' : 'result'; if (view === 'result' && !(shown || tourney && tourney.done)) shown = ts.T; return render();
     case 'tsgo': { const T = tasteBase(ts.T); if (!T) return toast('Kein Lieblingssongs-Ranking als Vorlage gespeichert.'); shown = tourney && tourney.startedAt === T.startedAt ? null : T; return discover(T); }
     case 'adtoggle': { const id = el.dataset.id; if (((library && library.tracks) || []).some(t => t.id === id)) return; ad.sel.has(id) ? ad.sel.delete(id) : ad.sel.add(id); return render(); }
