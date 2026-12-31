@@ -558,7 +558,8 @@ async function renderDeviceList() {
 
 // ---------- Turnier ----------
 function pool() {
-  let t = (library && library.tracks) || [];
+  const no = tasteNo();
+  let t = ((library && library.tracks) || []).filter(x => !no[x.id]);   // gesperrte Songs spielen nie mit
   if (opts.year !== 'all') t = t.filter(x => (x.ad || '').slice(0, 4) === opts.year);
   return t;
 }
@@ -723,12 +724,13 @@ function startTourney(list, label, kind, preDq) {
   const pre = new Set(preDq || []);
   if (list && kind === 'discover') {                           // keine Dopplungen im Entdecken-Battle
     const d = dupIndex(), no = dupIndex();
-    Object.values(tasteNo()).filter(t => !pre.has(t.id)).forEach(t => no.add(t));   // ausgeschlossene Songs nie wieder vorschlagen
+    Object.values(tasteNo()).filter(t => !pre.has(t.id)).forEach(t => no.add(t));   // gesperrte Songs nie wieder
     list = list.filter(t => d.find(t) || no.find(t) ? false : (d.add(t), true));
     rememberDiscovered(list);
     if (label === '📌 Vorgemerkte Songs') { const inB = new Set(list.map(t => t.id)); LS.set('pinned', LS.get('pinned', []).filter(t => !inB.has(t.id))); }
   }
-  const p = list || pool();
+  let p = list || pool();
+  if (list && kind !== 'discover') { const no = tasteNo(); p = p.filter(t => !no[t.id]); }      // gesperrte Songs spielen nie mit
   if (p.length < 2) return toast('Zu wenige Songs für ein Battle.');
   const size = list ? p.length : sizeOf(p.length);
   const picked = list ? shuffle(p) : opts.mode === 'newest'
@@ -774,7 +776,7 @@ function pick(side, forfeit) {
     if (!tourney.done && opts.autoplay) play(curPair(tourney)[0]);
   }, 320);
 }
-// Disqualifizierte Songs (im Battle aus dem Geschmacksprofil ausgeschlossen) verlieren jedes weitere Duell
+// Disqualifizierte Songs (im Battle gesperrt) verlieren jedes weitere Duell
 // automatisch. Diese kampflosen Siege fließen nicht in die Wertung (t.duels) ein.
 function runForfeits() {
   const t = tourney; if (!t || t.done || !(t.dq && t.dq.length)) return;
@@ -786,7 +788,7 @@ function runForfeits() {
     applyPick(da && !db ? 1 : 0, true);
   }
 }
-// Songs, die (z. B. im Geschmacksprofil) ausgeschlossen wurden, verschwinden sofort aus dem laufenden Battle –
+// Songs, die gesperrt wurden, verschwinden sofort aus dem laufenden Battle –
 // es rückt kein anderer Song nach. Ihre restlichen Duelle entfallen.
 function tourneyIds(t) {
   if (t.players) return Object.keys(t.players);
@@ -801,7 +803,7 @@ function syncDq() {
   if (inSwiss(t)) dropFromRound(t);
   runForfeits(); fixTotal(t);
   LS.set('tourney', t);
-  toast(add.length === 1 ? 'Ausgeschlossener Song aus dem Battle genommen' : `${add.length} ausgeschlossene Songs aus dem Battle genommen`);
+  toast(add.length === 1 ? 'Gesperrter Song aus dem Battle genommen' : `${add.length} gesperrte Songs aus dem Battle genommen`);
 }
 // Schweizer Runde: Paare mit Disqualifizierten entfallen; der Gegner bekommt ein Freilos (Punkt ohne Duell)
 function dropFromRound(t) {
@@ -827,16 +829,16 @@ function fixTotal(t) {
 function disqualify(id) {
   const t = tourney; if (!t || t.done) return;
   const pair = curPair(t), side = pair.findIndex(x => x && x.id === id); if (side < 0) return;
-  const tr = pair[side], no = tasteNo(), wasNo = !!no[id];
-  no[id] = { id, n: tr.n, a: tr.a, as: artistsOf(tr), uri: tr.uri }; LS.set('tasteNo', no);
+  const tr = pair[side], wasNo = !!tasteNo()[id];
+  blockSong(tr);
   if (disc && disc.tracks.some(x => x.id === id)) { disc.tracks = disc.tracks.filter(x => x.id !== id); LS.set('discover', disc); }
-  const snap = JSON.stringify(Object.assign({}, t, wasNo ? {} : { _undoNo: id }));   // Rückgängig: Stand davor, Song wieder im Profil
+  const snap = JSON.stringify(Object.assign({}, t, wasNo ? {} : { _undoNo: id }));   // Rückgängig: Stand davor, Song wieder entsperrt
   t.dq = (t.dq || []).concat(id);
   const c = document.querySelectorAll('.card')[side]; if (c) c.classList.add('tsno');
   pick(1 - side, true);
   undoStack[undoStack.length - 1] = snap;
   fixTotal(tourney); LS.set('tourney', tourney);
-  toast(`„${tr.n}“ disqualifiziert und aus dem Geschmacksprofil ausgeschlossen`);
+  toast(`🔒 „${tr.n}“ disqualifiziert und für immer gesperrt`);
 }
 function applyPick(side, forfeit) {
   const t = tourney;
@@ -907,7 +909,7 @@ function compactResult(r) {
 
 // ---------- Sicherung in Spotify: übersteht „Verlauf löschen“ ----------
 // Jedes fertige Ergebnis = eine private Playlist „Songbattle · …“ (Songs in Ranglisten-Reihenfolge, Eckdaten in der
-// Beschreibung). Dazu „Songbattle · Ausgeschlossen“ (Geschmacksprofil) und „Songbattle · Schon gespielt“ (Entdecken).
+// Beschreibung). Dazu „Songbattle · Gesperrt“ (gesperrte Songs) und „Songbattle · Schon gespielt“ (Entdecken).
 // Nach dem Löschen der Website-Daten: neu anmelden → alles wird aus diesen Playlists wiederhergestellt.
 const BK_TAG = 'SB1';
 var bkTimer = null, bkBusy = false, bkAgain = false;
@@ -950,7 +952,7 @@ async function myPlaylists() {
 }
 const unent = s => { const x = document.createElement('textarea'); x.innerHTML = String(s || ''); return x.value; };
 function bkDesc(r) {
-  const lst = ranking(r), dq = lst.filter(e => /disqualifiziert|ausgeschlossen/.test(e.info || '')).length;
+  const lst = ranking(r), dq = lst.filter(e => /disqualifiziert|ausgeschlossen|gesperrt/.test(e.info || '')).length;
   const lab = String(r.label || '').replace(/[;=]/g, ' ').slice(0, 60);
   // Gleichstände: Positionen, die denselben Platz wie der Vorgänger haben (Bereiche, Basis 36)
   const ties = []; lst.forEach((e, i) => { if (i && e.place === lst[i - 1].place) ties.push(i); });
@@ -981,11 +983,11 @@ async function runBackup() {
       await plAdd(pl.id, uris);
       bk.res[r.startedAt] = pl.id; LS.set('bk', bk);
     }
-    // 2) Ausgeschlossene Songs (ganze Liste ersetzen)
+    // 2) Gesperrte Songs (ganze Liste ersetzen)
     const noUris = Object.values(tasteNo()).map(t => t.uri).filter(u => /^spotify:track:/.test(u || ''));
     const noSig = noUris.length + ':' + noUris.slice(-5).join(',') + noUris.slice(0, 5).join(',');
     if (bk.noSig !== noSig) {
-      if (!bk.no) { bk.no = (await plCreate('Songbattle · Ausgeschlossen', `${BK_TAG};x=no`)).id; LS.set('bk', bk); }
+      if (!bk.no) { bk.no = (await plCreate('Songbattle · Gesperrt', `${BK_TAG};x=no`)).id; LS.set('bk', bk); }
       await plReplace(bk.no, noUris); bk.noSig = noSig; LS.set('bk', bk);
     }
     // 3) Schon gespielte Entdecken-Songs (nur neue anhängen)
@@ -1123,8 +1125,8 @@ function startRefine(k, f) {
   const r = ranking(src), no = tasteNo(), dq = new Set(src.dq || []);
   const isOut = e => no[e.t.id] || dq.has(e.t.id);
   const top = r.slice(0, k).filter(e => !isOut(e)), gone = r.slice(0, k).filter(isOut);
-  if (top.length < 2) return toast('Zu wenige Songs übrig – zu viele davon sind ausgeschlossen.');
-  if (gone.length) toast(`${gone.length} ausgeschlossene${gone.length === 1 ? 'r Song wird' : ' Songs werden'} nicht mitverfeinert`);
+  if (top.length < 2) return toast('Zu wenige Songs übrig – zu viele davon sind gesperrt.');
+  if (gone.length) toast(`${gone.length} gesperrte${gone.length === 1 ? 'r Song wird' : ' Songs werden'} nicht mitverfeinert`);
   const players = {};
   top.forEach((e, i) => players[e.t.id] = f === 'rr'
     ? { t: e.t, w: 0, l: 0, beat: [], prev: i + 1 }
@@ -1132,7 +1134,7 @@ function startRefine(k, f) {
   const kk = top.length, later = r.slice(k).filter(e => !isOut(e)), outs = r.filter(isOut);
   const rest = later.map(e => ({ t: e.t, place: Math.max(e.place - (k - kk), kk + 1), info: e.info }));
   const last = rest.length ? Math.max(...rest.map(e => e.place)) + 1 : kk + 1;
-  rest.push(...outs.map(e => ({ t: e.t, place: last, info: '🚫 ausgeschlossen' })));
+  rest.push(...outs.map(e => ({ t: e.t, place: last, info: '🔒 gesperrt' })));
   const parent = { startedAt: src.startedAt, k: kk, label: src.label, rest };
   const base = { size: src.size, idx: 0, winners: [], out: [], done: false, champion: null, label: src.label, kind: src.kind || 'liked', startedAt: Date.now(), players, parent, played: 0 };
   if (f === 'rr') {
@@ -1343,9 +1345,18 @@ function rememberDiscovered(tracks) {
   LS.set('discSeenU', su.slice(-9500));
 }
 const normKey = (n, a) => String(n || '').toLowerCase().replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, '').trim() + '|' + String(a || '').toLowerCase().split(',')[0].trim();
-// Songs, die du im Geschmacksprofil ausgeschlossen hast, zählen wie ein letzter Platz (−1):
-// ihre Künstler werden dann nicht mehr gesucht und eher aussortiert. Gilt für alle künftigen Suchen.
+// Gesperrte Songs (für immer aus Songbattle verbannt). Gespeichert unter dem alten Schlüssel „tasteNo“,
+// damit früher ausgeschlossene Songs gesperrt bleiben. Gesperrt wird nur der Song selbst, nicht seine Künstler.
 const tasteNo = () => LS.get('tasteNo', {});
+const blockSong = t => { const no = tasteNo(); no[t.id] = { id: t.id, n: t.n, a: t.a, as: artistsOf(t), uri: t.uri }; LS.set('tasteNo', no); };
+// Grundlage fürs Entdecken: nur deine Lieblingssongs (jeder Song zählt für seine Künstler, Features etwas weniger).
+// „ranked“ = alle schon gespielten Songs, damit sie nicht erneut vorgeschlagen werden.
+function likedProfile() {
+  const sc = {}, disp = {}, no = tasteNo();
+  ((library && library.tracks) || []).filter(t => !no[t.id]).forEach(t => artistsOf(t).forEach((name, i) => { const k = name.toLowerCase(); sc[k] = (sc[k] || 0) + (i ? .6 : 1); disp[k] = name; }));
+  const ranked = LS.get('results', []).filter(r => r && r.done).flatMap(r => ranking(r));
+  return { sc, disp, ranked };
+}
 const songWeight = (e, n, no) => no[e.t.id] ? -1 : n > 1 ? 1 - 2 * (e.place - 1) / (n - 1) : 1;
 function tasteProfile(T) {
   const r = ranking(T), n = r.length, sc = {}, disp = {}, no = tasteNo(), seen = new Set();
@@ -1384,7 +1395,7 @@ async function discoverAll() {
   await discover(null, 128, true);
   if (view === 'discover' && disc && disc.src === 'all') { scrollTo(0, 0); toast(`${disc.tracks.length} neue Songs – sortiere aus, was du nicht willst, dann Battle starten`); }
 }
-let ts = null;   // { T, q }  Ansicht „Geschmacksprofil anpassen“
+let ts = null;   // { T, q }  Ansicht „Songs sperren“
 function openTaste(T) {
   if (!T || !T.done) return toast('Kein fertiges Ergebnis gefunden.');
   ts = { T, q: '', from: view }; view = 'taste'; render(); scrollTo(0, 0);
@@ -1400,26 +1411,23 @@ function tasteRows() {
   const list = q ? r.filter(e => (e.t.n + ' ' + e.t.a).toLowerCase().includes(q)) : r;
   if (!list.length) return '<li><div class="tx muted">Kein Song gefunden.</div></li>';
   return list.map(e => {
-    const off = !!no[e.t.id], w = songWeight(e, n, {});
-    const inf = off ? 'ausgeschlossen' : ts.T.kind === 'discover' ? 'neu entdeckt' : `Einfluss ${w >= 0 ? '+' : '−'}${Math.abs(w).toFixed(2)}`;
-    return `<li data-act="tstoggle" data-id="${esc(e.t.id)}" class="${off ? 'tsoff' : ''}" style="cursor:pointer"><span style="font-size:22px;flex:none">${off ? '🚫' : '⬜️'}</span><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)} · ${inf}</div></div>
+    const off = !!no[e.t.id], inf = off ? '🔒 gesperrt' : '';
+    return `<li data-act="tstoggle" data-id="${esc(e.t.id)}" class="${off ? 'tsoff' : ''}" style="cursor:pointer"><span style="font-size:22px;flex:none">${off ? '🔒' : '⬜️'}</span><span class="rk">${placeLabel(e)}</span>${cover(e.t)}<div class="tx"><div><b>${esc(e.t.n)}</b></div><div class="s">${esc(e.t.a)}${inf ? ' · ' + inf : ''}</div></div>
       <button class="rowplay" data-act="rowplay" data-uri="${esc(e.t.uri)}" aria-label="Vorschau abspielen">▶</button></li>`;
   }).join('');
 }
 function tasteSummary() {
-  const B = tasteBase(ts.T), { sc, disp } = B ? tasteProfile(B) : { sc: {}, disp: {} }, no = tasteNo();
-  const top = Object.keys(sc).filter(k => sc[k] > 0).sort((a, b) => sc[b] - sc[a]).slice(0, 12).map(k => disp[k]);
-  const cnt = Object.keys(no).length;
-  return `<div><b>${cnt} Song${cnt === 1 ? '' : 's'} ausgeschlossen</b><div class="small muted">Stärkste Künstler fürs Entdecken: ${esc(top.join(', ') || '–')}</div></div>${cnt ? '<button class="chip" data-act="tsreset" style="margin-top:8px">↩ Alle wieder aufnehmen</button>' : ''}`;
+  const no = tasteNo(), cnt = Object.keys(no).length, here = new Set(ranking(ts.T).map(e => e.t.id));
+  const other = Object.values(no).filter(t => !here.has(t.id)).reverse();
+  return `<div><b>🔒 ${cnt} Song${cnt === 1 ? '' : 's'} insgesamt gesperrt</b></div>${other.length ? `<details style="margin-top:8px"><summary class="small">${other.length} gesperrte Songs aus anderen Battles anzeigen</summary><ul class="list">${other.map(t => `<li data-act="tsunblock" data-id="${esc(t.id)}" style="cursor:pointer"><span style="font-size:20px;flex:none">🔒</span><div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)} · tippen zum Entsperren</div></div></li>`).join('')}</ul></details>` : ''}`;
 }
 function renderTaste() {
   app.innerHTML = `
-    <div class="top"><button class="icon-btn" data-act="tsback" aria-label="Zurück">←</button><div class="logo">🧭 Geschmacksprofil</div><span style="width:44px"></span></div>
-    <div class="panel small">Hake Songs an (🚫), die beim <b>Entdecken neuer Songs</b> nicht als Vorbild dienen sollen. Sie zählen dann wie ein letzter Platz: Ihre Künstler werden nicht mehr gesucht und eher aussortiert. Deine Lieblingssongs und das Ranking bleiben unverändert. Die Auswahl gilt für alle künftigen Suchen.</div>
+    <div class="top"><button class="icon-btn" data-act="tsback" aria-label="Zurück">←</button><div class="logo">🔒 Songs sperren</div><span style="width:44px"></span></div>
+    <div class="panel small">Tippe Songs an (🔒), die in Songbattle <b>nie wieder</b> vorkommen sollen: nicht in Battles, nicht beim Entdecken, nicht bei Vorschlägen. Gesperrt wird nur der Song selbst, nicht seine Künstler. In deinen Spotify-Lieblingssongs bleibt er. Nochmal tippen entsperrt ihn.</div>
     <input type="search" id="tsq" placeholder="Song oder Künstler suchen" value="${esc(ts.q)}" autocomplete="off" style="margin-bottom:10px">
     <div class="panel" id="tssum">${tasteSummary()}</div>
-    <div class="panel" style="padding:6px 14px"><ul class="list" id="tslist">${tasteRows()}</ul></div>
-    <div style="position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));z-index:5"><button class="btn primary" data-act="tsgo">🔍 Mit diesem Profil neue Songs finden</button></div>`;
+    <div class="panel" style="padding:6px 14px"><ul class="list" id="tslist">${tasteRows()}</ul></div>`;
   updatePlaying();
 }
 function tasteRefresh() { const l = $('#tslist'), s = $('#tssum'); if (l) l.innerHTML = tasteRows(); if (s) s.innerHTML = tasteSummary(); updatePlaying(); }
@@ -1499,24 +1507,20 @@ async function genresOf(ids) {
 async function discover(T, target = 128, allRes = false, bg = false) {
   if (!allRes && (!T || !T.done)) return;
   if (!allRes) archiveResult(T);
-  if (!bg) { view = 'loading'; render('Dein Geschmacksprofil wird berechnet …'); }
+  if (!bg) { view = 'loading'; render('Suche passend zu deinen Lieblingssongs …'); }
   const msg = m => { if (bg) return; const el = $('#loadmsg'); if (el) el.textContent = m; };
   searchErr = null; rateStop = false;
   onRateWait = s => msg(`Spotify bremst kurz – warte ${s} s …`);
   const mem = LS.get('searchMem', {});
   try {
-    const { sc, disp, ranked } = allRes ? tasteProfileAll() : (() => {
-      const A = tasteProfileAll(), B = tasteProfile(T);
-      Object.keys(B.sc).forEach(k => { A.sc[k] = (A.sc[k] || 0) + 2 * B.sc[k]; A.disp[k] = A.disp[k] || B.disp[k]; });
-      return { sc: A.sc, disp: A.disp, ranked: A.ranked.concat(B.ranked) };
-    })();
+    const { sc, disp, ranked } = likedProfile();
     const known = new Set(), knownDup = dupIndex();
     // bekannt = nie vorschlagen: Lieblingssongs, gespielte, entfernte und ausgeschlossene (🚫) Songs, auch als andere Version
     [...((library && library.tracks) || []), ...ranked.map(e => e.t), ...LS.get('removed', []).flatMap(x => x.tracks), ...Object.values(tasteNo()),
       ...LS.get('sugQ', []), ...LS.get('sugSeen', []), ...LS.get('pinned', [])]
       .forEach(t => { known.add(t.id); knownDup.add(t); });
     LS.get('discSeen', []).forEach(k => { const [n, a] = k.split('|'); knownDup.add({ n, as: (a || '').split(',') }); });
-    const noArt = new Set(Object.values(tasteNo()).flatMap(t => artistsOf(t).map(x => x.toLowerCase())));
+    const noArt = new Set();                                   // Künstler werden nicht gesperrt, nur einzelne Songs
     const libArt = new Set(((library && library.tracks) || []).flatMap(t => artistsOf(t).map(x => x.toLowerCase())));
     const pos = Object.keys(sc).filter(k => sc[k] > 0).sort((a, b) => sc[b] - sc[a]);
     const lvl1 = pos.filter(k => libArt.has(k)).slice(0, 24).concat(pos.filter(k => !libArt.has(k)).slice(0, 12));
@@ -1576,14 +1580,14 @@ async function discover(T, target = 128, allRes = false, bg = false) {
       const t = slim(raw);
       if (knownDup.find(t)) return;                            // schon bekannt/gespielt, auch als andere Version
       const ks = artistsOf(t).map(x => x.toLowerCase()), vals = ks.map(val);
-      if (ks.some((k, i) => vals[i] <= -.5 || noArt.has(k) && vals[i] <= 0)) return;   // ausgeschlossene / schwach bewertete Künstler: nie wieder
+
       const order = ks.map((k, i) => [k, vals[i]]).sort((a, b) => b[1] - a[1]);
       let sco = order[0][1] + .3 * order.slice(1).reduce((x, y) => x + Math.max(0, y[1]), 0);
       if (sco <= 0) return;
       if (raw.popularity != null) sco *= .6 + raw.popularity / 250;
       sco *= .85 + Math.random() * .3;                         // etwas Abwechslung zwischen den Suchen
       const best = order[0][0], isNew = !ks.some(k => libArt.has(k));
-      const why = best in sc ? (libArt.has(best) ? `weil du ${disp[best]} magst` : `${disp[best]} hat dir beim Entdecken gefallen`) : `neu: ${disp[best]} (${netWhy[best]})`;
+      const why = best in sc ? `weil du ${disp[best]} magst` : `neu: ${disp[best]} (${netWhy[best]})`;
       const c = { t, s: sco, why, isNew, art: best };
       const same = candDup.find(t);                            // gleiche Song-Version schon unter den Kandidaten
       if (same) { if (cand[same.val].s < sco) cand[same.val] = c; return; }
@@ -1625,12 +1629,12 @@ async function discover(T, target = 128, allRes = false, bg = false) {
   } finally { onRateWait = null; }
 }
 const discKept = () => { const no = tasteNo(); return disc.tracks.filter(t => !no[t.id]); };
-function discGo() { const k = discKept().length, n = disc.tracks.length; return `<button class="btn primary" data-act="discstart"${k < 2 ? ' disabled' : ''}>⚔️ Battle mit ${k} Songs starten${k < n ? ` (${n - k} disqualifiziert)` : ''}</button>`; }
-function discButtons() { const n = disc.tracks.length - discKept().length; return n ? `<button class="chip" data-act="dkeepall" style="margin-bottom:10px">↩ Alle ${n} Disqualifikationen aufheben</button>` : ''; }
+function discGo() { const k = discKept().length, n = disc.tracks.length; return `<button class="btn primary" data-act="discstart"${k < 2 ? ' disabled' : ''}>⚔️ Battle mit ${k} Songs starten${k < n ? ` (${n - k} gesperrt)` : ''}</button>`; }
+function discButtons() { const n = disc.tracks.length - discKept().length; return n ? `<button class="chip" data-act="dkeepall" style="margin-bottom:10px">↩ Alle ${n} wieder entsperren</button>` : ''; }
 function discRows() {
   const no = tasteNo();
   return disc.tracks.map((t, i) => { const off = !!no[t.id]; return `
-      <li data-act="dtoggle" data-id="${esc(t.id)}" class="${off ? 'tsoff' : ''}" style="cursor:pointer"><span style="font-size:22px;flex:none">${off ? '🚫' : '✅'}</span><span class="rk">${i + 1}.</span>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}<br>${off ? '🚫 disqualifiziert · aus Geschmacksprofil ausgeschlossen' : esc(t.why || '')}</div></div>
+      <li data-act="dtoggle" data-id="${esc(t.id)}" class="${off ? 'tsoff' : ''}" style="cursor:pointer"><span style="font-size:22px;flex:none">${off ? '🔒' : '✅'}</span><span class="rk">${i + 1}.</span>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}<br>${off ? '🔒 gesperrt · disqualifiziert' : esc(t.why || '')}</div></div>
       <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button></li>`; }).join('');
 }
 function discRefresh() { const l = $('#disclist'), g = $('#discgo'), b = $('#discbtns'); if (l) l.innerHTML = discRows(); if (g) g.innerHTML = discGo(); if (b) b.innerHTML = discButtons(); updatePlaying(); }
@@ -1638,13 +1642,12 @@ function renderDiscover() {
   const d = disc;
   app.innerHTML = `
     <div class="top"><button class="icon-btn" data-act="home" aria-label="Zurück">←</button><div class="logo">🔍 Entdecken</div><span style="width:44px"></span></div>
-    <div class="panel small"><b>${d.tracks.length} neue Songs</b>, ${d.src === 'all' ? 'passend zu deinen Lieblingssongs und allen bisherigen Ergebnissen.' : `passend zu deinem Ranking („${esc(d.label)}“).`} ${d.stats.newSongs != null ? `<b>${d.stats.newSongs} Songs von ${d.stats.newArt} neuen Künstlern</b>, gefunden über Kollaborationen, Remixe und Genres deiner ${d.stats.a1} Top-Künstler (Netz: ${d.stats.net} Künstler).` : `Ausgewählt nach deinen ${d.stats.a1} bestbewerteten Künstlern.`} Songs aus deinen Lieblingssongs und schon gespielte sind nicht dabei.</div>
-    <div class="panel small">👀 <b>Vor dem Start aussortieren:</b> Tippe Songs an, die du nicht im Battle haben willst (🚫). Sie werden <b>disqualifiziert</b> (spielen nicht mit, landen im Ergebnis auf dem letzten Platz), aus dem Geschmacksprofil ausgeschlossen und nie wieder vorgeschlagen. Nochmal tippen nimmt sie wieder auf.</div>
+    <div class="panel small"><b>${d.tracks.length} neue Songs</b>, passend zu deinen ${library ? library.tracks.length : ''} Lieblingssongs. ${d.stats.newSongs != null ? `<b>${d.stats.newSongs} Songs von ${d.stats.newArt} neuen Künstlern</b>, gefunden über Kollaborationen, Remixe und Genres deiner ${d.stats.a1} Top-Künstler (Netz: ${d.stats.net} Künstler).` : `Ausgewählt nach deinen ${d.stats.a1} bestbewerteten Künstlern.`} Songs aus deinen Lieblingssongs und schon gespielte sind nicht dabei.</div>
+    <div class="panel small">👀 <b>Vor dem Start aussortieren:</b> Tippe Songs an, die du nicht im Battle haben willst (🔒). Sie werden <b>für immer gesperrt</b>: spielen nicht mit, landen im Ergebnis auf dem letzten Platz und kommen in Songbattle nie wieder vor. Nochmal tippen nimmt sie wieder auf.</div>
     <div id="discbtns">${discButtons()}</div>
     <button class="btn" data-act="discplaylist">${d.playlist ? '✓ Als Playlist gespeichert – nochmal speichern' : '💾 Als Spotify-Playlist speichern'}</button>
     ${d.playlist && d.playlist.url ? `<a class="btn ghost" href="${esc(d.playlist.url)}" target="_blank" rel="noopener" style="text-align:center;text-decoration:none">In Spotify öffnen ↗</a>` : ''}
     <button class="btn ghost" data-act="discredo">↻ Neu suchen</button>
-    <button class="btn ghost" data-act="disctaste">🧭 Geschmacksprofil anpassen${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} ausgeschlossen)` : ''}</button>
     <div class="panel" style="padding:6px 14px"><ul class="list" id="disclist">${discRows()}</ul></div>
     <div style="position:sticky;bottom:calc(12px + env(safe-area-inset-bottom));z-index:5" id="discgo">${discGo()}</div>`;
   if (miniTrack && pb && pb.uri === miniTrack.uri) setMini(miniTrack); else miniTrack = null;
@@ -1709,7 +1712,7 @@ let lm = null;   // { q, sort, sel:Set, sq, sres:[], busy }
 function openLib() { lm = { q: '', sort: 'total', sel: new Set(), sq: '', sres: [] }; libStats(true); view = 'lib'; render(); scrollTo(0, 0); }
 // Gesamt-Ranking: jedes Ergebnis gibt jedem Song einen Wert von +1 (Platz 1) bis −1 (letzter Platz).
 // Verfeinerte Ranglisten zählen doppelt (nur ihre neu gerankten Plätze), Entdecken-Battles halb.
-// Aus dem Geschmacksprofil ausgeschlossene Songs bekommen zusätzlich −1. Wenige Battles werden zur Mitte (0) hin gedämpft.
+// Wenige Battles werden zur Mitte (0) hin gedämpft. Gesperrte Songs stehen am Ende.
 function libStats(force) {
   if (lm && lm.stats && !force) return lm.stats;
   const res = LS.get('results', []).filter(r => r && r.done).sort((a, b) => b.startedAt - a.startedAt), no = tasteNo(), m = {};
@@ -1722,10 +1725,9 @@ function libStats(force) {
       x.s += w * f; x.c += f; x.items.push(`${e.place}./${n} ${name}${/disqualifiziert/.test(e.info || '') ? ' 🚫' : ''}`);
     });
   }
-  Object.keys(no).forEach(id => { const x = m[id] || (m[id] = { s: 0, c: 0, items: [] }); x.s -= 1; x.c += 1; });
   const L = ((library && library.tracks) || []).slice();
   const sc = {}; L.forEach(t => { const x = m[t.id]; sc[t.id] = x ? x.s / (x.c + .5) : 0; });
-  L.sort((a, b) => sc[b.id] - sc[a.id] || (b.ad || '').localeCompare(a.ad || ''));
+  L.sort((a, b) => !!no[a.id] - !!no[b.id] || sc[b.id] - sc[a.id] || (b.ad || '').localeCompare(a.ad || ''));
   const pos = {}; L.forEach((t, i) => pos[t.id] = i + 1);
   const st = { m, pos, res: res.length };
   if (lm) lm.stats = st;
@@ -1746,7 +1748,7 @@ function libRows() {
     const det = x && x.items.length ? `Wert ${sc >= 0 ? '+' : '−'}${Math.abs(sc).toFixed(2)} aus ${x.items.length} Battle${x.items.length === 1 ? '' : 's'}: ${esc(x.items.slice(0, 4).join(' · '))}${x.items.length > 4 ? ' …' : ''}` : 'noch in keinem Battle';
     return `<li class="librow" data-act="lmtoggle" data-id="${esc(t.id)}" style="cursor:pointer"><span style="font-size:22px;flex:none">${on ? '☑️' : '⬜️'}</span><span class="rk">${pl[t.id]}.</span>${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}${t.ad ? ' · seit ' + fmtDate(Date.parse(t.ad)) : ''}</div></div>
       <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button>
-      <div class="det">${no[t.id] ? '🚫 nicht im Geschmacksprofil · ' : ''}${det}</div></li>`; }).join('');
+      <div class="det">${no[t.id] ? '🔒 für Songbattle gesperrt · ' : ''}${det}</div></li>`; }).join('');
 }
 function libSearchRows() {
   if (lm.busy) return '<li><div class="tx muted">Suche läuft …</div></li>';
@@ -1782,7 +1784,7 @@ function renderLib() {
     <h2>Deine Lieblingssongs</h2>
     <input type="search" id="lmq" placeholder="In deinen Lieblingssongs suchen" value="${esc(lm.q)}" autocomplete="off" style="margin-bottom:10px">
     <div class="seg" style="margin-bottom:10px">${sorts.map(([k, l]) => `<button data-act="lmsort" data-k="${k}"${lm.sort === k ? ' class="on"' : ''}>${l}</button>`).join('')}</div>
-    <div class="small muted" style="margin:0 4px 8px">🏆 <b>Gesamt-Ranking</b> aus allen ${libStats().res} gespeicherten Ergebnissen: Jeder Platz zählt von +1 (erster) bis −1 (letzter), verfeinerte Ranglisten doppelt, Entdecken-Battles halb, Ausschluss aus dem Geschmacksprofil −1. Songs mit wenigen Battles rücken zur Mitte.</div>
+    <div class="small muted" style="margin:0 4px 8px">🏆 <b>Gesamt-Ranking</b> aus allen ${libStats().res} gespeicherten Ergebnissen: Jeder Platz zählt von +1 (erster) bis −1 (letzter), verfeinerte Ranglisten doppelt, Entdecken-Battles halb. Songs mit wenigen Battles rücken zur Mitte, gesperrte Songs ans Ende.</div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><span class="small muted" id="lmcount" style="flex:1"></span><button class="chip" data-act="lmall">Alle wählen</button><button class="chip" data-act="lmnone">Keine</button></div>
     <div class="panel" style="padding:6px 14px"><ul class="list" id="lmlist"></ul></div>
     ${removed.length ? `<h2>Zuletzt entfernt</h2><div class="panel" style="padding:6px 14px"><ul class="list">${removed.map((x, i) => `
@@ -1796,7 +1798,7 @@ function renderLib() {
 // ---------- Vorschläge: ein Song nach dem anderen ----------
 let sugBusy = false, sugErr = '', sugActing = false;
 // Vorschlagsliste bereinigen: nichts, was übersprungen, ausgeschlossen, vorgemerkt, schon gespielt oder in den
-// Lieblingssongs ist – auch nicht als andere Version (Remix, Live, feat.) – und keine Songs ausgeschlossener Künstler.
+// Lieblingssongs ist – auch nicht als andere Version (Remix, Live, feat.).
 function sugFilter(q, extraIds) {
   const no = tasteNo(), bad = dupIndex(), seen = dupIndex(), mine = dupIndex(), ids = new Set(extraIds || []);
   [...((library && library.tracks) || []), ...Object.values(no), ...LS.get('sugSeen', []), ...LS.get('pinned', [])].forEach(t => { ids.add(t.id); bad.add(t); });
@@ -1805,7 +1807,7 @@ function sugFilter(q, extraIds) {
   const noArt = new Set(Object.values(no).flatMap(t => artistsOf(t).map(x => x.toLowerCase())).filter(a => !libArt.has(a)));
   const out = q.filter(t => {
     if (!t || ids.has(t.id) || bad.find(t) || mine.find(t) || (!t.fromBattle && seen.find(t))) return false;
-    if (artistsOf(t).some(a => noArt.has(a.toLowerCase()))) return false;
+
     mine.add(t); return true;
   });
   return out;
@@ -1827,7 +1829,7 @@ function battleFallback() {
   const out = [];
   LS.get('results', []).filter(r => r && r.done && r.kind === 'discover').forEach(R => {
     const r = ranking(R), n = r.length;
-    r.filter(e => e.place <= Math.max(3, Math.ceil(n / 3)) && !/disqualifiziert|ausgeschlossen/.test(e.info || ''))
+    r.filter(e => e.place <= Math.max(3, Math.ceil(n / 3)) && !/disqualifiziert|ausgeschlossen|gesperrt/.test(e.info || ''))
       .forEach(e => out.push(Object.assign({}, e.t, { fromBattle: true, why: `Platz ${e.place} von ${n} in deinem Entdecken-Battle (${fmtDate(R.startedAt)}) – noch nicht in deinen Lieblingssongs` })));
   });
   return out;
@@ -1847,7 +1849,7 @@ function sugCard() {
   return `<div class="panel"><div class="small muted">💡 Vorschlag für dich</div>
     <ul class="list" style="margin:4px 0 8px"><li style="border:0">${cover(t)}<div class="tx"><div><b>${esc(t.n)}</b></div><div class="s">${esc(t.a)}</div><div class="s" style="white-space:normal">${esc(t.why || '')}</div></div>
       <button class="rowplay" data-act="rowplay" data-uri="${esc(t.uri)}" aria-label="Vorschau abspielen">▶</button></li></ul>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${b('no', '🚫 Ausschließen', ' ghost')}${b('skip', '⏭ Überspringen', ' ghost')}${b('pin', '📌 Vormerken')}${b('like', '❤️ Hinzufügen', ' primary')}</div>${foot}</div>`;
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${b('no', '🔒 Sperren', ' ghost')}${b('skip', '⏭ Überspringen', ' ghost')}${b('pin', '📌 Vormerken')}${b('like', '❤️ Hinzufügen', ' primary')}</div>${foot}</div>`;
 }
 function sugRefresh() { const el = $('#sugbox'); if (el) el.innerHTML = sugCard(); updatePlaying(); }
 let sugTimer = null;
@@ -1879,9 +1881,9 @@ async function sugAct(k) {
     library.tracks.push(Object.assign({}, t, { ad: new Date().toISOString() })); LS.set('library', library); libStats(true);
     toast(`„${t.n}“ zu deinen Lieblingssongs hinzugefügt ❤️`);
   } else if (k === 'no') {
-    const no = tasteNo(); no[t.id] = { id: t.id, n: t.n, a: t.a, as: artistsOf(t), uri: t.uri }; LS.set('tasteNo', no);
+    blockSong(t);
     rememberDiscovered([t]);
-    toast(`„${t.n}“ aus dem Geschmacksprofil ausgeschlossen`);
+    toast(`🔒 „${t.n}“ für immer gesperrt`);
   } else if (k === 'pin') {
     const pins = LS.get('pinned', []); if (!pins.some(x => x.id === t.id)) pins.push(t); LS.set('pinned', pins); histAdd(t);
     toast(`📌 „${t.n}“ vorgemerkt (${LS.get('pinned', []).length} für die nächste Runde)`);
@@ -1995,8 +1997,8 @@ function histStatus(t) {
   if (LS.get('pinned', []).some(x => x.id === t.id)) return { s: '📌 gerade vorgemerkt' };
   const R = LS.get('results', []).find(r => r && r.done && r.label === '📌 Vorgemerkte Songs' && ranking(r).some(e => e.t.id === t.id));
   const no = !!tasteNo()[t.id];
-  if (R) { const r = ranking(R), e = r.find(x => x.t.id === t.id); return { s: `⚔️ gespielt am ${fmtDate(R.startedAt)} · Platz ${e.place} von ${r.length}${no ? ' · 🚫 ausgeschlossen' : ''}`, again: !no }; }
-  if (no) return { s: '🚫 aus dem Geschmacksprofil ausgeschlossen' };
+  if (R) { const r = ranking(R), e = r.find(x => x.t.id === t.id); return { s: `⚔️ gespielt am ${fmtDate(R.startedAt)} · Platz ${e.place} von ${r.length}${no ? ' · 🔒 gesperrt' : ''}`, again: !no }; }
+  if (no) return { s: '🔒 für Songbattle gesperrt' };
   return { s: '✕ aus der Vormerkliste entfernt', again: true };
 }
 function histBlock() {
@@ -2082,7 +2084,7 @@ function renderHome() {
       : loggedIn() && !demo ? `<div class="small muted" style="margin:-4px 4px 10px">☁️ ${bkState().at ? 'In Spotify gesichert · ' + fmtDate(bkState().at) : 'Sicherung in Spotify ist eingeschaltet'}</div>` : ''}
     ${running ? `<div class="panel"><b>⏸ Laufendes Battle</b><div class="small muted">${roundLabel(tourney)} · ${playedOf(tourney)} von ${totalDuels(tourney)} Duellen gespielt</div>
       <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" data-act="resume">Fortsetzen</button><button class="btn ghost" style="margin:0;flex:.5" data-act="discard">Verwerfen</button></div></div>` : ''}
-    ${library ? `<div class="panel"><b>🔍 Neue Songs entdecken</b><div class="small muted" style="margin:4px 0 10px">128 Songs, die noch nicht in deinen Lieblingssongs sind – passend zu deinen ${library.tracks.length} Lieblingssongs${results.some(r => r && r.done) ? ` und ${results.filter(r => r && r.done).length} bisherigen Ergebnissen` : ''}${Object.keys(tasteNo()).length ? `, ohne ${Object.keys(tasteNo()).length} ausgeschlossene` : ''}.</div>
+    ${library ? `<div class="panel"><b>🔍 Neue Songs entdecken</b><div class="small muted" style="margin:4px 0 10px">128 Songs, die noch nicht in deinen Lieblingssongs sind – passend zu deinen ${library.tracks.length} Lieblingssongs${Object.keys(tasteNo()).length ? `, ohne ${Object.keys(tasteNo()).length} gesperrte` : ''}.</div>
       <button class="btn primary" data-act="discall" style="margin:0">🔍 128 neue Songs finden</button></div>` : ''}
     ${library ? `
     <h2>Neues Battle</h2>
@@ -2146,7 +2148,7 @@ function renderBattle() {
       </div>
       ${ctrlHtml(tr)}
       <div class="embed-host"></div>
-      <div class="pickrow"><button class="win-btn" data-act="pick" data-side="${side}">👑 Weiter</button><button class="nobtn" data-act="battleno" data-id="${esc(tr.id)}" aria-label="Disqualifizieren und aus Geschmacksprofil ausschließen">🚫</button></div>
+      <div class="pickrow"><button class="win-btn" data-act="pick" data-side="${side}">👑 Weiter</button><button class="nobtn" data-act="battleno" data-id="${esc(tr.id)}" aria-label="Disqualifizieren und für immer sperren">🔒</button></div>
     </div>`;
   app.innerHTML = `
     <div class="top">
@@ -2195,10 +2197,10 @@ function renderResult() {
     ${T.kind === 'discover'
       ? `<button class="btn" data-act="addsheet">❤️ Top-Songs zu Lieblingssongs hinzufügen</button>
     <button class="btn" data-act="discall">🔍 128 weitere neue Songs finden</button>
-    <button class="btn ghost" data-act="taste">🧭 Geschmacksprofil anpassen${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} ausgeschlossen)` : ''}</button>`
-      : `<button class="btn" data-act="discover">🔍 128 neue Songs nach diesem Ranking finden</button>
+    <button class="btn ghost" data-act="taste">🔒 Songs sperren${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} gesperrt)` : ''}</button>`
+      : `<button class="btn" data-act="discall">🔍 128 neue Songs finden</button>
     <button class="btn" data-act="addsheet">❤️ Songs zu Lieblingssongs hinzufügen</button>
-    <button class="btn ghost" data-act="taste">🧭 Geschmacksprofil anpassen${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} ausgeschlossen)` : ''}</button>
+    <button class="btn ghost" data-act="taste">🔒 Songs sperren${Object.keys(tasteNo()).length ? ` (${Object.keys(tasteNo()).length} gesperrt)` : ''}</button>
     <button class="btn ghost" data-act="cleanup">🧹 Schwache Songs aus Lieblingssongs entfernen</button>`}
     <h2>Rangliste · ${r.length} Songs${fmtInfo}</h2>
     <div class="small muted" style="margin:-6px 4px 8px">❤️ = schon in deinen Lieblingssongs (${r.filter(e => libIds().has(e.t.id)).length} von ${r.length})</div>
@@ -2306,7 +2308,7 @@ document.addEventListener('click', async e => {
     case 'bkon': if (tourney && !tourney.done) LS.set('tourney', tourney); return login(true);
     case 'opendisc': shown = null; view = 'discover'; return render();
     case 'discstart': if (tourney && !tourney.done && !confirm('Das laufende Battle wird dabei ersetzt. Fortfahren?')) return; shown = null; { const no = tasteNo(), out = disc.tracks.filter(t => no[t.id]).map(t => t.id); return startTourney(disc.tracks.slice(), disc.src === 'all' ? 'Entdecken (alle Ergebnisse)' : 'Entdecken', 'discover', out); }
-    case 'dtoggle': { const no = tasteNo(), id = el.dataset.id, t = disc.tracks.find(x => x.id === id); if (!t) return; if (no[id]) delete no[id]; else no[id] = { id, n: t.n, a: t.a, as: artistsOf(t), uri: t.uri }; LS.set('tasteNo', no); return discRefresh(); }
+    case 'dtoggle': { const no = tasteNo(), id = el.dataset.id, t = disc.tracks.find(x => x.id === id); if (!t) return; if (no[id]) { delete no[id]; LS.set('tasteNo', no); } else blockSong(t); return discRefresh(); }
     case 'dkeepall': { const no = tasteNo(); disc.tracks.forEach(t => delete no[t.id]); LS.set('tasteNo', no); return discRefresh(); }
     case 'discplaylist': return saveDiscoverPlaylist();
     case 'discredo': if (disc.src === 'all') return discover(null, 128, true); { const T = LS.get('results', []).find(r => r.startedAt === disc.src); if (!T) return toast('Das Ausgangs-Ergebnis ist nicht mehr gespeichert.'); shown = T; return discover(T); }
@@ -2318,8 +2320,8 @@ document.addEventListener('click', async e => {
     }
     case 'taste': return openTaste(shown || tourney);
     case 'disctaste': { const res = LS.get('results', []); return openTaste(res.find(r => r.startedAt === disc.src) || res.find(r => r.done && r.kind !== 'discover')); }
-    case 'tstoggle': { const no = tasteNo(), id = el.dataset.id; if (no[id]) delete no[id]; else { const e = ranking(ts.T).find(x => x.t.id === id); if (!e) return; no[id] = { id, n: e.t.n, a: e.t.a, as: artistsOf(e.t), uri: e.t.uri }; } LS.set('tasteNo', no); return tasteRefresh(); }
-    case 'tsreset': if (confirm('Alle ausgeschlossenen Songs wieder ins Geschmacksprofil aufnehmen?')) { LS.del('tasteNo'); tasteRefresh(); } return;
+    case 'tstoggle': { const no = tasteNo(), id = el.dataset.id; if (no[id]) { delete no[id]; LS.set('tasteNo', no); } else { const e = ranking(ts.T).find(x => x.t.id === id); if (!e) return; blockSong(e.t); } return tasteRefresh(); }
+    case 'tsunblock': { const no = tasteNo(), t = no[el.dataset.id]; if (!t || !confirm(`„${t.n}“ wieder entsperren?`)) return; delete no[t.id]; LS.set('tasteNo', no); return tasteRefresh(); }
     case 'tsback': view = ts.from === 'discover' && disc ? 'discover' : 'result'; if (view === 'result' && !(shown || tourney && tourney.done)) shown = ts.T; return render();
     case 'tsgo': { const T = tasteBase(ts.T); if (!T) return toast('Kein Lieblingssongs-Ranking als Vorlage gespeichert.'); shown = tourney && tourney.startedAt === T.startedAt ? null : T; return discover(T); }
     case 'adtoggle': { const id = el.dataset.id; if (((library && library.tracks) || []).some(t => t.id === id)) return; ad.sel.has(id) ? ad.sel.delete(id) : ad.sel.add(id); return render(); }
