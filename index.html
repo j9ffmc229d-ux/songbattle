@@ -415,6 +415,13 @@ async function syncPlayer(force, wantPos) {
       try { await api('/me/player/seek?position_ms=' + Math.round(wantPos) + (dev ? '&device_id=' + encodeURIComponent(dev.id) : ''), { method: 'PUT', quiet: true }); Object.assign(pb, { pos: wantPos, at: Date.now() }); updateProgress(); return; } catch { }
     }
     if (st.item.uri !== pb.uri) { if (st.is_playing) { pb = null; playing = null; updatePlaying(); updateProgress(); } return; }
+    // Spotify meldet nach Spulen/Start oft noch einige Sekunden den alten Stand (alte Stelle, „pausiert“).
+    // Solche veralteten Meldungen kurz nach einem Befehl ignorieren, statt Balken und Knopf zurückzusetzen.
+    const exp = pbPos(), off = Math.abs(st.progress_ms - exp), since = Date.now() - pb.cmdAt;
+    if (since < 9000 && (off > 4000 || st.is_playing === pb.paused)) return;
+    // „pausiert“ erst glauben, wenn Spotify es zweimal hintereinander meldet (iOS meldet beim Puffern kurz pausiert)
+    if (!st.is_playing && !pb.paused && !pb.pauseSeen) { pb.pauseSeen = true; return; }
+    pb.pauseSeen = false;
     Object.assign(pb, { pos: st.progress_ms, at: Date.now(), paused: !st.is_playing, dur: st.item.duration_ms });
     playing = pb.paused ? null : pb.uri; updatePlaying(); updateProgress();
   } catch { }
